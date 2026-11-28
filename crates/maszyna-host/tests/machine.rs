@@ -398,3 +398,70 @@ POKE $FF01,0
     assert_eq!(page[3 * 40 + 5], b'1');
     assert_eq!(m.sys.video.mode, 1);
 }
+
+/// Gra CEGIELKI z automatycznym graczem: paletka podąża za piłką (rejestr stanu klawiszy).
+#[test]
+fn cegielki_bot_plays() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/cegielki.asm");
+    let a = maszyna_asm::assemble_file(&p).unwrap();
+    let (lo, hi) = a.range().unwrap();
+    let mut disk = boot_image(&a.image(lo, hi, 0), lo, a.entry.unwrap(), 256).unwrap();
+    let sym = |n: &str| a.symbol(n).unwrap();
+    let mut ram = vec![0u8; 512 * 1024];
+    // "B" w monitorze, spacja na ekranie tytułowym
+    let term = ScriptTerminal::new("B\n ");
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, term, RamDisk { data: &mut disk }, CLOCK);
+    let frame = (CLOCK / 50) as u64;
+    let peek = |m: &mut Machine<ScriptTerminal, RamDisk>, addr: u16| {
+        let p = m.sys.phys(addr);
+        m.sys.ram()[p]
+    };
+    let score = |m: &mut Machine<ScriptTerminal, RamDisk>| {
+        u16::from_be_bytes([peek(m, sym("SCORE")), peek(m, sym("SCORE") + 1)])
+    };
+    m.run(frame * 50);
+    assert_eq!(m.sys.video.mode, 3, "gra powinna być w trybie graficznym");
+    assert_eq!(peek(&mut m, sym("BRLEFT")), 60);
+    m.sys.keys = 16; // spacja w oknie: wyrzut piłki
+    m.run(frame * 2);
+    assert_eq!(peek(&mut m, sym("STUCK")), 0);
+
+    // 90 s gry z automatycznym graczem
+    for _ in 0..90 * 50 {
+        let (bx, px) = (peek(&mut m, sym("BX")) as i32, peek(&mut m, sym("PADX")) as i32);
+        let centre = px + 11;
+        let fire = if peek(&mut m, sym("STUCK")) != 0 { 16 } else { 0 }; // nowy poziom: wyrzut
+        m.sys.keys = fire | if centre < bx - 2 { 2 } else if centre > bx + 2 { 1 } else { 0 };
+        assert_eq!(m.run(frame), StopReason::Budget);
+    }
+    let lives = peek(&mut m, sym("LIVES"));
+    let level = peek(&mut m, sym("LEVEL"));
+    let left = peek(&mut m, sym("BRLEFT"));
+    let pts = score(&mut m);
+    assert_eq!(lives, 3, "automatyczny gracz nie powinien tracić piłki");
+    assert!(level >= 1 || left < 30, "po 90 s: poziom {level}, zostało {left} cegieł");
+    assert!(pts >= 300, "punkty: {pts}");
+
+    // gracz ucieka paletką od piłki: piłka wypada 3 razy -> koniec gry
+    for _ in 0..3 * 60 * 50 {
+        if peek(&mut m, sym("LIVES")) == 0 {
+            break;
+        }
+        let (bx, px) = (peek(&mut m, sym("BX")) as i32, peek(&mut m, sym("PADX")) as i32);
+        let fire = if peek(&mut m, sym("STUCK")) != 0 && m.sys.keys & 16 == 0 { 16 } else { 0 };
+        m.sys.keys = fire | if px + 11 < bx { 1 } else { 2 };
+        m.run(frame);
+    }
+    m.sys.keys = 0;
+    m.run(frame * 5);
+    assert_eq!(peek(&mut m, sym("LIVES")), 0);
+    assert_eq!(m.sys.video.mode, 1, "ekran końca gry jest tekstowy");
+    let text: String = m.sys.video_page()[..1000].iter().map(|&c| c as char).collect();
+    assert!(text.contains("KONIEC GRY"), "{text}");
+    assert!(text.contains(&format!("{:05}", score(&mut m))), "wynik na ekranie");
+    // Q kończy grę i wraca do monitora
+    m.sys.terminal.host.input.extend(b"Q");
+    m.run(frame * 10);
+    assert_eq!(m.sys.video.mode, 0);
+    assert!(m.sys.terminal.host.output_text().ends_with("> "));
+}

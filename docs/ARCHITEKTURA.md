@@ -63,6 +63,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF30` | R/W | zegar: zapis b0 = IRQ włączone; odczyt b7 = tyknięcie (odczyt kasuje) |
 | `$FF31` | R | zegar: licznik tyknięć mod 256 |
 | `$FF40-$FF4C` | | karta graficzna, patrz niżej |
+| `$FF50` | R | stan klawiszy do gier: b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja (1 = wciśnięty teraz) |
 
 Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
 `$01` czytaj do bufora, `$02` zapisz bufor, `$03` czytaj przez DMA, `$04` zapisz przez DMA.
@@ -128,6 +129,14 @@ Platforma wyświetla obraz przez `System::render_line(y, &mut [u8; 320])`, któr
 numery kolorów jednej linii. Na PC tak buduje się klatkę okna (`maszyna run --video`,
 biblioteka minifb) i zrzut PNG (`--png PLIK`). Na Pico 2 ta sama funkcja może karmić
 wyjście HDMI linia po linii, np. na drugim rdzeniu, bez kopii całego obrazu.
+
+### Stan klawiszy
+
+Terminal przekazuje tylko znaki, a do gier potrzebna jest informacja, czy klawisz
+jest wciśnięty właśnie teraz. Rejestr `$FF50` podaje ją dla strzałek i spacji.
+Ustawia go platforma przez pole `System::keys`. Na PC robi to okno `--video`,
+gdy ma fokus; na Pico 2 może to robić klawiatura USB. Bez okna rejestr ma wartość 0,
+a programy (np. `sw/cegielki.asm`) mogą wtedy korzystać ze znaków z terminala.
 
 Przerwania: terminal, zegar i karta graficzna zgłaszają **IRQ** (linia poziomowa). FIRQ i NMI są
 dostępne w API rdzenia (`Cpu::set_firq`, `Cpu::nmi`) dla przyszłych urządzeń.

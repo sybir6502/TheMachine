@@ -34,3 +34,4 @@ VPAL    EQU $FF46       ; wideo: PAL0-3 (kolory trybu 2)
 VCURX   EQU $FF4A       ; wideo: kursor - kolumna
 VCURY   EQU $FF4B       ; wideo: kursor - wiersz
 VCURON  EQU $FF4C       ; wideo: b0 = kursor widoczny
+KEYS    EQU $FF50       ; stan klawiszy: b0 lewo, b1 prawo, b2 gora, b3 dol, b4 spacja

@@ -3,7 +3,7 @@
 use maszyna_core::devices::video::{HEIGHT, PALETTE_RGB, WIDTH};
 use maszyna_core::{Storage, System, Terminal};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
@@ -42,6 +42,21 @@ struct KeyForwarder {
     tx: Sender<u8>,
     quit: Arc<AtomicBool>,
     ctrl: bool,
+    /// Stan klawiszy dla rejestru $FF50.
+    keys: Arc<AtomicU8>,
+}
+
+/// Bit rejestru stanu klawiszy ($FF50).
+fn key_bit(k: minifb::Key) -> u8 {
+    use minifb::Key::*;
+    match k {
+        Left => 1,
+        Right => 2,
+        Up => 4,
+        Down => 8,
+        Space => 16,
+        _ => 0,
+    }
 }
 
 impl minifb::InputCallback for KeyForwarder {
@@ -57,6 +72,14 @@ impl minifb::InputCallback for KeyForwarder {
         if matches!(key, Key::LeftCtrl | Key::RightCtrl) {
             self.ctrl = down;
             return;
+        }
+        let bit = key_bit(key);
+        if bit != 0 {
+            if down {
+                self.keys.fetch_or(bit, Ordering::SeqCst);
+            } else {
+                self.keys.fetch_and(!bit, Ordering::SeqCst);
+            }
         }
         if !down {
             return;
@@ -99,6 +122,7 @@ fn ctrl_letter(k: minifb::Key) -> Option<u8> {
 /// Okno z obrazem Maszyny.
 pub struct VideoWindow {
     window: minifb::Window,
+    keys: Arc<AtomicU8>,
     frame: Vec<u32>,
     scaled: Vec<u32>,
     scale: usize,
@@ -115,12 +139,23 @@ impl VideoWindow {
             minifb::WindowOptions::default(),
         )
         .map_err(|e| format!("nie można otworzyć okna: {e}"))?;
-        window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false }));
-        Ok(VideoWindow { window, frame: Vec::new(), scaled: Vec::new(), scale })
+        let state = Arc::new(AtomicU8::new(0));
+        window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false, keys: state.clone() }));
+        Ok(VideoWindow { window, keys: state, frame: Vec::new(), scaled: Vec::new(), scale })
     }
 
     pub fn is_open(&self) -> bool {
         self.window.is_open()
+    }
+
+    /// Stan klawiszy dla rejestru $FF50 (0, gdy okno nie ma fokusu).
+    pub fn keys(&mut self) -> u8 {
+        if self.window.is_active() {
+            self.keys.load(Ordering::SeqCst)
+        } else {
+            self.keys.store(0, Ordering::SeqCst);
+            0
+        }
     }
 
     /// Rysuje bieżący obraz i obsługuje zdarzenia okna.

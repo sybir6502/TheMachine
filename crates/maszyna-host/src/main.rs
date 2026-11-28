@@ -181,6 +181,9 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut last_activity = Instant::now();
 
     let result = loop {
+        if let Some(w) = window.as_mut() {
+            m.sys.keys = w.keys();
+        }
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
         if m.sys.terminal.host.flush() {
             last_activity = Instant::now();

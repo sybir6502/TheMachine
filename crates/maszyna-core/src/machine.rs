@@ -25,6 +25,7 @@
 //! $FF20-$FF2B        dysk, 4 napędy (patrz devices::disk)
 //! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
 //! $FF40-$FF4C        karta graficzna (patrz devices::video)
+//! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
 //! ```
 
 use crate::bus::Bus;
@@ -56,6 +57,9 @@ pub struct System<'a, T: Terminal, D: Storage> {
     pub disk: DiskController<D>,
     pub timer: Timer,
     pub video: Video,
+    /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
+    /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
+    pub keys: u8,
     pub exit_code: Option<u8>,
     poll_acc: u32,
 }
@@ -124,6 +128,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x20..=0x2F => self.disk.read(off - 0x20),
             0x30..=0x3F => self.timer.read(off - 0x30),
             0x40..=0x4F => self.video.read(off - 0x40),
+            0x50 => self.keys,
             _ => 0xFF,
         }
     }
@@ -240,6 +245,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 disk: DiskController::new(disk),
                 timer: Timer::new(clock_hz),
                 video: Video::new(clock_hz),
+                keys: 0,
                 exit_code: None,
                 poll_acc: 0,
             },

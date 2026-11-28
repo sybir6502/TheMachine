@@ -60,6 +60,23 @@ DRIVES
 OK
 ```
 
+## Gra CEGIEŁKI
+
+Gra napisana w asemblerze 6809: paletką odbija się piłkę, żeby rozbić wszystkie cegły.
+Są 4 wzory poziomów, 3 życia, punkty zależne od rzędu cegły i rekord.
+
+```bash
+./target/release/maszyna disk create cegielki --boot sw/cegielki.asm --label "Gra CEGIELKI"
+```
+```bash
+./target/release/maszyna run --disk cegielki --video
+```
+
+W terminalu wpisz `B`, potem kliknij okno. Sterowanie: strzałki ← → (lub A, D),
+spacja wyrzuca piłkę, Q kończy grę.
+
+![CEGIEŁKI](docs/img/cegielki.png)
+
 ## Szybki start (Ubuntu)
 
 ```bash
@@ -117,6 +134,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `basic.asm` | interpreter MASZYNA BASIC |
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `grafika.bas` | demonstracja trybów graficznych |
+| `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
 | `banktest.asm` | przełączanie banków: zapisuje i weryfikuje każdą stronę 16 KB |
@@ -141,10 +159,11 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-34 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+35 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
-historia poleceń, grafika; biblioteka dysków, tryby karty graficznej).
+historia poleceń, grafika; biblioteka dysków, tryby karty graficznej, gra z automatycznym
+graczem).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 
