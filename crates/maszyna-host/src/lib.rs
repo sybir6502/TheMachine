@@ -1,0 +1,11 @@
+//! Elementy Maszyny specyficzne dla komputera-hosta (Linux/Ubuntu):
+//! ROM monitora, dysk w pliku obrazu, terminal na stdin/stdout.
+
+pub mod disk;
+pub mod term;
+
+/// ROM monitora (4 KB od $F000), asemblowany z `rom/monitor.asm` podczas kompilacji.
+pub static MONITOR_ROM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/monitor.bin"));
+
+/// Typowe taktowanie MC68B09: 2 MHz.
+pub const DEFAULT_CLOCK_HZ: u32 = 2_000_000;

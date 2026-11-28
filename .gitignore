@@ -1,0 +1,4 @@
+/target
+*.img
+*.bin
+!rom/*.bin
