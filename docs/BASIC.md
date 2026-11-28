@@ -45,7 +45,7 @@ Zmiana programu kasuje zmienne i tablice, bo tablice leżą w pamięci zaraz za 
 | `GOTO n` / `GOSUB n` / `RETURN` | numer linii może być wyrażeniem |
 | `FOR … TO … [STEP …]` / `NEXT [v]` | `FOR I=10 TO 1 STEP -1` |
 | `INPUT` | `INPUT "Ile";N`, `INPUT "Imie";N$`, `INPUT A,B` |
-| `DIM` | `DIM T(100), N$(20)` (indeksy od 0 do podanej liczby) |
+| `DIM` | `DIM T(100), N$(20)` tworzy tablice (indeksy od 0 do podanej liczby); `DIM A$` lub `DIM X` bez nawiasu tylko deklaruje zwykłą zmienną |
 | `REM` | komentarz do końca linii |
 | `END` / `STOP` | zakończenie programu |
 | `POKE adr,wartość` | zapis bajtu do pamięci |

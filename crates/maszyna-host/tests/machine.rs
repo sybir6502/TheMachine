@@ -230,6 +230,7 @@ N$(1)=\"jeden\":N$(2)=N$(1)+\"+\":PRINT N$(2);LEN(N$(0))
 PRINT T(5)
 X=A$
 Z(10)=3:PRINT Z(10)
+dim s$, k, m$(2):s$=\"deklaracja\":m$(2)=\"ok\":print s$;\" \";m$(2)
 BYE
 Q
 ";
@@ -244,6 +245,7 @@ Q
     assert!(out.contains("?ZLY INDEKS"), "{out}");
     assert!(out.contains("?ZLY TYP"), "{out}");
     assert!(out.contains("3\r\n"), "{out}");
+    assert!(out.contains("deklaracja ok\r\n"), "{out}"); // DIM bez nawiasu
 }
 
 #[test]

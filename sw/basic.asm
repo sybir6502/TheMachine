@@ -1110,6 +1110,11 @@ S_DIM   JSR SKIPSP
         LDB #SSIZE
 DM1     PULS A
         LEAU A,U
+        PSHS B
+        JSR SKIPSP
+        PULS B
+        CMPA #'('       ; DIM A / DIM A$ bez nawiasu: zwykla zmienna,
+        BNE DM8         ; istnieje zawsze - nic do zrobienia
         PSHS U,B
         LDB #'('
         JSR EXPECT
@@ -1125,7 +1130,7 @@ DM1     PULS A
         LDX ,U
         LBNE ERRREDM
         JSR DIMALLOC
-        JSR SKIPSP
+DM8     JSR SKIPSP
         CMPA #','
         BNE DM9
         LEAY 1,Y
