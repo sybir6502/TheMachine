@@ -3,8 +3,10 @@
 ; =====================================================================
 ;  Gwiazdy w trzech warstwach, kolorowe paski na sinusoidzie, teczowy
 ;  przewijany napis i wskazniki glosnosci; muzyka na trzech kanalach
-;  ukladu zgodnego z AY-3-8912 (melodia, bas, perkusja z szumu)
-;  odtwarzana w przerwaniu zegara 50 Hz. Ramka blyska w rytm stopy.
+;  ukladu zgodnego z AY-3-8912 - utwor "Nocny lot" (wlasna kompozycja
+;  w klimacie elektroniki lat 80.): arpeggio, melodia z narastaniem
+;  i vibrato, pulsujacy bas; odtwarzany w przerwaniu zegara 50 Hz.
+;  Ramka rozblyskuje na poczatku kazdego taktu.
 ;
 ;  Start: maszyna disk create demo --boot sw/demo.asm
 ;         maszyna run --disk demo --video --sound   ->  w monitorze: B
@@ -28,7 +30,8 @@ BARLN   EQU 88
 BARH    EQU 11
 SCRY    EQU 162         ; napis: wiersze 162..177
 METY    EQU 184         ; wskazniki: 3 x 2 wiersze co 5
-STEPLEN EQU 6           ; krok utworu = 6 klatek (125 uderzen/min)
+STEPLEN EQU 8           ; krok melodii i basu = 8 klatek (ok. 94 uderzenia/min)
+ARPLEN  EQU 4           ; nowa nuta arpeggia co 4 klatki (80 ms)
 
         ORG $1000
 
@@ -441,9 +444,11 @@ MT3     STA ,U          ; dwa wiersze
 MT9     RTS
 
 ; =====================================================================
-;  Muzyka (w przerwaniu zegara 50 Hz)
-;  Kanal A: melodia, B: bas, C: perkusja (stopa = ton opadajacy,
-;  werbel i hi-hat = szum). Glosnosc wygaszana programowo co klatke.
+;  Muzyka: "Nocny lot" (w przerwaniu zegara 50 Hz)
+;  Kanal A: arpeggio z dzwiekow akordu (krotkie, "szarpniete" nuty).
+;  Kanal B: melodia - glosnosc narasta jak pad syntezatora, po chwili
+;           wchodzi vibrato, po koncu nuty dzwiek powoli wybrzmiewa.
+;  Kanal C: bas - podstawa akordu osemkami, na przemian w dwoch oktawach.
 ; =====================================================================
 MUSIRQ  LDA TIMER       ; odczyt kasuje zgloszenie
         JSR MUSIC
@@ -455,16 +460,18 @@ PSGW    STA PSGSEL
         RTS
 
 MUSINIT CLR STEP
-        CLR ORDPOS
+        CLR BAR
+        CLR ARPPOS
         CLR VOLA
         CLR VOLB
         CLR VOLC
-        CLR KICK
+        CLR LHOLD
         CLR FLASH
         LDA #1
         STA STEPCNT
+        STA ARPCNT
         LDA #7
-        LDB #$38        ; ton A, B, C; bez szumu
+        LDB #$38        ; tony A, B, C; bez szumu
         BSR PSGW
         BRA WRVOL
 
@@ -481,136 +488,6 @@ WRVOL   LDA #8
         LDB VOLC
         BRA PSGW
 
-MUSIC   DEC STEPCNT
-        BNE MU1
-        LDA #STEPLEN
-        STA STEPCNT
-        BSR MSTEP
-MU1     INC MFRAME      ; melodia gasnie co 2 klatki
-        LDA MFRAME
-        ANDA #1
-        BNE MU2
-        TST VOLA
-        BEQ MU2
-        DEC VOLA
-MU2     TST VOLB        ; bas co klatke
-        BEQ MU3
-        DEC VOLB
-MU3     LDA VOLC        ; perkusja szybko
-        SUBA #2
-        BCC MU4
-        CLRA
-MU4     STA VOLC
-        TST KICK        ; stopa: ton coraz nizszy
-        BEQ MU5
-        DEC KICK
-        LDD KPER
-        ADDD #150
-        STD KPER
-        BSR KICKPER
-MU5     TST FLASH       ; blysk ramki
-        BEQ MU6
-        DEC FLASH
-        BNE MU6
-        CLR VBORDER
-MU6     BRA WRVOL
-
-KICKPER LDA #4
-        LDB KPER+1
-        JSR PSGW
-        LDA #5
-        LDB KPER
-        LBRA PSGW
-
-; MSTEP: jeden krok utworu (szesnastka)
-MSTEP   LDA ORDPOS      ; ktory wzor melodii
-        LDX #ORDER
-        LDA A,X
-        LDX #MEL1
-        TSTA
-        BEQ MS1
-        LDX #MEL2
-MS1     LDB STEP
-        LDA B,X
-        BEQ MS2
-        JSR NOTEPER
-        STD TMPP
-        LDA #0
-        LDB TMPP+1
-        JSR PSGW
-        LDA #1
-        LDB TMPP
-        JSR PSGW
-        LDA #13
-        STA VOLA
-MS2     LDX #BASS
-        LDB STEP
-        LDA B,X
-        BEQ MS3
-        JSR NOTEPER
-        STD TMPP
-        LDA #2
-        LDB TMPP+1
-        JSR PSGW
-        LDA #3
-        LDB TMPP
-        JSR PSGW
-        LDA #12
-        STA VOLB
-MS3     LDA STEP
-        ANDA #15
-        LDX #DRUMS
-        LDA A,X
-        STA DRUM
-        BITA #1
-        BEQ MS4
-        LDA #7          ; stopa: ton na kanale C
-        LDB #$38
-        JSR PSGW
-        LDD #600
-        STD KPER
-        JSR KICKPER
-        LDA #5
-        STA KICK
-        LDA #15
-        STA VOLC
-        LDA #9          ; ramka blyska
-        STA VBORDER
-        LDA #3
-        STA FLASH
-        BRA MS6
-MS4     LDA DRUM
-        BITA #2
-        BEQ MS5
-        LDB #10         ; werbel: szum sredni
-        BRA MS4A
-MS5     BITA #4
-        BEQ MS6
-        LDB #1          ; hi-hat: szum wysoki
-MS4A    LDA #6
-        JSR PSGW
-        LDA #7          ; szum zamiast tonu na kanale C
-        LDB #$1C
-        JSR PSGW
-        CLR KICK
-        LDA DRUM
-        LDB #14
-        BITA #2
-        BNE MS4B
-        LDB #8          ; hi-hat ciszej
-MS4B    STB VOLC
-MS6     INC STEP
-        LDA STEP
-        CMPA #64
-        BLO MS7
-        CLR STEP
-        INC ORDPOS
-        LDA ORDPOS
-        CMPA #4
-        BLO MS7
-        CLR ORDPOS
-MS7     RTS
-
 ; NOTEPER: kod nuty A (1..60) -> D = okres
 NOTEPER DECA
         ASLA
@@ -618,7 +495,197 @@ NOTEPER DECA
         LDD A,X
         RTS
 
-ORDER   FCB 0,0,1,1     ; kolejnosc wzorow melodii
+MUSIC   DEC STEPCNT
+        BNE MU1
+        LDA #STEPLEN
+        STA STEPCNT
+        JSR MSTEP
+MU1     DEC ARPCNT
+        BNE MU2
+        LDA #ARPLEN
+        STA ARPCNT
+        JSR ARPNEXT
+MU2     INC MFRAME
+        LDA VOLA        ; arpeggio: szybko gasnie do cichego tla
+        CMPA #5
+        BLS MU3
+        DEC VOLA
+MU3     LDA MFRAME      ; bas gasnie co 2 klatki
+        ANDA #1
+        BNE MU4
+        TST VOLC
+        BEQ MU4
+        DEC VOLC
+MU4     TST LHOLD       ; melodia: narastanie / wybrzmiewanie
+        BEQ MU5
+        LDA VOLB
+        CMPA #13
+        BHS MU6
+        ADDA #2
+        CMPA #13
+        BLS MU4A
+        LDA #13
+MU4A    STA VOLB
+        BRA MU6
+MU5     LDA MFRAME      ; wybrzmiewanie: co 4 klatki ciszej (ok. 1 s)
+        ANDA #3
+        BNE MU6
+        TST VOLB
+        BEQ MU6
+        DEC VOLB
+MU6     INC LFRAMES     ; vibrato po 16 klatkach trzymania nuty
+        LDA LFRAMES
+        CMPA #16
+        BLO MU7
+        LDD LBASE       ; glebokosc = okres/128 (co najmniej 1)
+        LSRA
+        RORB
+        LSRA
+        RORB
+        LSRA
+        RORB
+        LSRA
+        RORB
+        LSRA
+        RORB
+        LSRA
+        RORB
+        LSRA
+        RORB
+        TSTB
+        BNE MU6V
+        INCB
+MU6V    STB VDEPTH
+        LDA LFRAMES
+        LSRA            ; jeden krok vibrato co 2 klatki
+        ANDA #7
+        LDX #VIB
+        LDB A,X         ; -2..2
+        BEQ MU6C
+        BPL MU6A
+        NEGB
+        LDA VDEPTH
+        MUL
+        COMA            ; ujemne przesuniecie
+        COMB
+        ADDD #1
+        BRA MU6B
+MU6A    LDA VDEPTH
+        MUL
+MU6B    ADDD LBASE
+        BRA MU6D
+MU6C    LDD LBASE
+MU6D    PSHS D
+        LDA #2
+        LDB 1,S
+        JSR PSGW
+        LDA #3
+        LDB ,S
+        JSR PSGW
+        LEAS 2,S
+MU7     TST FLASH       ; rozblysk ramki
+        BEQ MU8
+        DEC FLASH
+        BNE MU8
+        CLR VBORDER
+MU8     JMP WRVOL
+
+; ARPNEXT: kolejna nuta arpeggia z akordu biezacego taktu
+ARPNEXT LDA ARPPOS
+        INCA
+        ANDA #15
+        STA ARPPOS
+        LDX #ARPPAT
+        LDB A,X         ; ktory dzwiek akordu (0-3)
+        LDA BAR
+        ASLA
+        ASLA
+        PSHS B
+        ADDA ,S+
+        LDX #CHORDS
+        LDA A,X
+        JSR NOTEPER
+        PSHS D
+        LDA #0
+        LDB 1,S
+        JSR PSGW
+        LDA #1
+        LDB ,S
+        JSR PSGW
+        LEAS 2,S
+        LDA #10
+        STA VOLA
+        RTS
+
+; MSTEP: krok melodii i basu (szesnastka)
+MSTEP   LDA BAR         ; melodia: LEAD[takt*16 + krok]
+        LDB #16
+        MUL
+        ADDB STEP
+        LDX #LEAD
+        ABX
+        LDA ,X
+        BEQ MS1         ; cisza: wybrzmiewanie
+        CMPA #255
+        BEQ MS2         ; nuta trwa
+        JSR NOTEPER     ; nowa nuta
+        STD LBASE
+        PSHS D
+        LDA #2
+        LDB 1,S
+        JSR PSGW
+        LDA #3
+        LDB ,S
+        JSR PSGW
+        LEAS 2,S
+        CLR LFRAMES
+        LDA #1
+        STA LHOLD
+        LDA VOLB        ; legato: od biezacej glosnosci, lecz nie od zera
+        CMPA #6
+        BHS MS2
+        LDA #6
+        STA VOLB
+        BRA MS2
+MS1     CLR LHOLD
+MS2     LDA STEP        ; bas: osemki, na przemian nisko i oktawe wyzej
+        BITA #1
+        BNE MS4
+        LDX #BASSRT
+        LDB BAR
+        LDA B,X
+        LDB STEP
+        BITB #2
+        BEQ MS3
+        ADDA #12
+MS3     JSR NOTEPER
+        PSHS D
+        LDA #4
+        LDB 1,S
+        JSR PSGW
+        LDA #5
+        LDB ,S
+        JSR PSGW
+        LEAS 2,S
+        LDA #12
+        STA VOLC
+MS4     TST STEP        ; poczatek taktu: rozblysk ramki
+        BNE MS5
+        LDA #1
+        STA VBORDER
+        LDA #6
+        STA FLASH
+MS5     INC STEP
+        LDA STEP
+        CMPA #16
+        BLO MS6
+        CLR STEP
+        INC BAR
+        LDA BAR
+        CMPA #8
+        BLO MS6
+        CLR BAR
+MS6     RTS
 
 ; =====================================================================
 ;  Punkty w trybie 3 (jak w grze CEGIELKI)
@@ -672,7 +739,7 @@ TEXT    FCC "          MASZYNA 6809 PREZENTUJE...   DEMO GRAFIKI I DZWIEKU   "
         FCC "TRZY KANALY DZWIEKU W STYLU AY-3-8912   ***   "
         FCC "GWIAZDY, PASKI, PRZEWIJANY NAPIS I MUZYKA - "
         FCC "WSZYSTKO W ASEMBLERZE 6809 PRZY 2 MHZ   ***   "
-        FCC "MUZYKA GRA W PRZERWANIU ZEGARA 50 HZ   ***   "
+        FCC "MUZYKA: NOCNY LOT - GRANA W PRZERWANIU ZEGARA 50 HZ   ***   "
         FCC "POZDROWIENIA DLA WSZYSTKICH MILOSNIKOW 8 BITOW!   ***   "
         FCC "Q - WYJSCIE   ***   "
         FCB 0
@@ -748,23 +815,32 @@ NOTES   FDB 1911,1804,1703,1607,1517,1432,1351,1276,1204,1136,1073,1012  ; oktaw
         FDB 478,451,426,402,379,358,338,319,301,284,268,253  ; oktawa 4
         FDB 239,225,213,201,190,179,169,159,150,142,134,127  ; oktawa 5
         FDB 119,113,106,100,95,89,84,80,75,71,67,63  ; oktawa 6
-; Melodia, wzor 1 (64 kroki; 0 = pauza)
-MEL1    FCB 34,0,37,0,41,0,0,39,0,37,0,0,34,0,0,0
-        FCB 34,0,37,0,42,0,0,41,0,37,0,0,34,0,32,0
-        FCB 32,0,37,0,41,0,0,44,0,41,0,0,37,0,0,0
-        FCB 36,0,39,0,44,0,0,42,0,39,0,0,36,0,32,0
-; Melodia, wzor 2
-MEL2    FCB 41,0,0,46,0,0,44,0,41,0,0,39,0,37,0,0
-        FCB 37,0,0,42,0,0,41,0,37,0,0,34,0,37,0,0
-        FCB 41,0,0,44,0,0,49,0,44,0,0,41,0,39,0,0
-        FCB 39,0,0,44,0,0,42,0,39,0,0,36,0,34,0,0
-; Bas (wspolny dla obu wzorow)
-BASS    FCB 10,0,22,0,10,0,22,0,10,0,22,0,10,0,22,0
-        FCB 6,0,18,0,6,0,18,0,6,0,18,0,6,0,18,0
-        FCB 13,0,25,0,13,0,25,0,13,0,25,0,13,0,25,0
-        FCB 8,0,20,0,8,0,20,0,8,0,20,0,8,0,20,0
-; Perkusja na takt: 1 stopa, 2 werbel, 4 hi-hat
-DRUMS   FCB 1,0,4,0,2,0,4,0,1,0,1,4,2,0,4,4
+; ---- "Nocny lot" (wlasna kompozycja) ----
+; CHORDS: 4 nuty arpeggia na takt (kody nut: indeks w NOTES + 1)
+CHORDS  FCB 27,30,34,39  ; Dm
+        FCB 23,27,30,35  ; Bb
+        FCB 20,23,27,32  ; Gm
+        FCB 22,26,29,34  ; A
+        FCB 27,30,34,39  ; Dm
+        FCB 18,22,25,30  ; F
+        FCB 25,29,32,37  ; C
+        FCB 22,26,29,34  ; A
+; BASSRT: podstawa basu w kazdym takcie
+BASSRT  FCB 3,11,8,10,3,6,13,10
+; LEAD: melodia, 16 krokow na takt; 0 = cisza, 255 = nuta trwa
+LEAD    FCB 39,255,255,255,255,255,34,255,255,255,255,255,42,255,255,255  ; Dm
+        FCB 41,255,255,255,39,255,255,255,255,255,255,255,0,0,0,0  ; Bb
+        FCB 39,255,255,255,255,255,35,255,255,255,255,255,44,255,255,255  ; Gm
+        FCB 42,255,255,255,41,255,255,255,38,255,255,255,255,255,255,255  ; A
+        FCB 46,255,255,255,255,255,44,255,255,255,42,255,41,255,255,255  ; Dm
+        FCB 42,255,255,255,255,255,255,255,37,255,255,255,255,255,255,255  ; F
+        FCB 41,255,255,255,44,255,255,255,255,255,41,255,37,255,255,255  ; C
+        FCB 38,255,255,255,255,255,255,255,41,255,255,255,255,255,255,0  ; A
+; ARPPAT: kolejnosc dzwiekow arpeggia (0-3), 16 krokow
+ARPPAT  FCB 0,1,2,3,2,1,2,3,0,2,1,3,2,3,1,2
+; VIB: vibrato melodii (mnozone przez okres/64)
+VIB     FCB 0,1,2,1,0,-1,-2,-1
+
 ; Sinus: 64 probki, 0..76 (pasek 11 linii miesci sie w 88)
 SINTAB  FCB 38,42,45,49,53,56,59,62,65,67,70,72,73,74,75,76
         FCB 76,76,75,74,73,72,70,67,65,62,59,56,53,49,45,42
@@ -797,16 +873,18 @@ MNEW    RMB 1
 MFROM   RMB 1
 MTO     RMB 1
 ; muzyka
-STEP    RMB 1
+STEP    RMB 1           ; krok w takcie 0-15
 STEPCNT RMB 1
-ORDPOS  RMB 1
+BAR     RMB 1           ; takt 0-7
+ARPPOS  RMB 1
+ARPCNT  RMB 1
 MFRAME  RMB 1
-VOLA    RMB 1
+VOLA    RMB 1           ; glosnosci kanalow
 VOLB    RMB 1
 VOLC    RMB 1
-DRUM    RMB 1
-KICK    RMB 1
-KPER    RMB 2
+LHOLD   RMB 1           ; <>0: nuta melodii trwa
+LBASE   RMB 2           ; okres nuty melodii (bez vibrato)
+LFRAMES RMB 1           ; ile klatek trwa nuta
+VDEPTH  RMB 1           ; glebokosc vibrato
 FLASH   RMB 1
-TMPP    RMB 2
         END START

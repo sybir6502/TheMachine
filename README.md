@@ -85,9 +85,10 @@ spacja wyrzuca piłkę, Q kończy grę. Gra ma efekty dźwiękowe: odbicia, rozb
 
 Pokaz możliwości Maszyny w asemblerze 6809 (`sw/demo.asm`): gwiazdy w trzech warstwach,
 paski falujące po sinusoidzie, tęczowy przewijany napis i wskaźniki głośności, a do tego
-muzyka na trzech kanałach (melodia, bas, perkusja z szumu) grana w przerwaniu zegara 50 Hz.
-Ramka błyska w rytm stopy. Całość mieści się w 40 000 cykli na klatkę, więc chodzi płynnie
-w 50 klatkach na sekundę.
+muzyka: „Nocny lot”, własny utwór w klimacie elektroniki lat 80. (arpeggio z akordów,
+melodia z narastaniem i vibrato, pulsujący bas), grany w przerwaniu zegara 50 Hz.
+Ramka rozbłyskuje na początku każdego taktu. Całość mieści się w 40 000 cykli na klatkę,
+więc chodzi płynnie w 50 klatkach na sekundę.
 
 ```bash
 ./target/release/maszyna disk create demo --boot sw/demo.asm --label "DEMO 6809"
@@ -169,7 +170,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `grafika.bas` | demonstracja trybów graficznych |
 | `gama.bas` | gama c-dur na generatorze dźwięku |
-| `demo.asm` | demo: gwiazdy, paski, przewijany napis i muzyka w przerwaniu (asembler) |
+| `demo.asm` | demo: gwiazdy, paski, przewijany napis i utwór „Nocny lot” w przerwaniu (asembler) |
 | `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
