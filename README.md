@@ -32,7 +32,7 @@ W monitorze wpisz `B`:
 
 ```text
 MASZYNA BASIC v0.2
-19628 bajtow wolnych
+18777 bajtow wolnych
 OK
 10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
 20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
@@ -131,7 +131,7 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-29 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+30 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 biblioteka dysków).

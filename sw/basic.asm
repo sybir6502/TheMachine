@@ -37,6 +37,8 @@ SLOTLB0 EQU 128         ; pierwszy sektor slotu 0
 SMAX    EQU 80          ; maks. dlugosc zmiennej tekstowej
 SSIZE   EQU SMAX+1      ; bajt dlugosci + znaki
 STKSIZE EQU 600         ; stos tekstow tymczasowych
+HMAX    EQU 8           ; liczba zapamietanych polecen
+HLEN    EQU 80          ; miejsce na jedno polecenie (78 znakow + 0)
 
         ORG $1000
 
@@ -51,6 +53,8 @@ COLD    LDS #STACKT
         CLR KCNT
         CLR TOSTR
         CLR CURDRV
+        CLR HCNT
+        CLR HISTON
         JSR DONEW
         JSR SHOWFREE
 READY   LDS #STACKT
@@ -63,7 +67,10 @@ GETL    LDS #STACKT
         CLR CURLN+1
         LDX #LINEBUF
         LDB #78
+        INC HISTON      ; historia tylko przy wpisywaniu polecen
         JSR GETLN
+        CLR HISTON
+        JSR HISTADD
         JSR UPCASE
         LDY #LINEBUF
         JSR SKIPSP
@@ -1817,12 +1824,17 @@ GCH1    LDA 1,X
 GCH2    PULS A
         PULS B,X,PC
 
-; GETLN: X = bufor, B = maks. dlugosc. Echo i Backspace.
+; GETLN: X = bufor, B = maks. dlugosc. Echo, Backspace i klawisze strzalek:
+;   strzalka w gore - poprzednie polecenie z historii (gdy HISTON<>0),
+;                     kolejne nacisniecia siegaja dalej wstecz;
+;   strzalka w dol  - czysci linie.
+;   Inne sekwencje ESC (strzalki w bok, Delete...) sa pomijane.
 GETLN   PSHS X
         STB MAXLEN
+        CLR HPOS
         CLRB
 GL1     JSR GETCH
-        CMPA #13
+GLCH    CMPA #13
         BEQ GL3
         CMPA #10
         BEQ GL3
@@ -1830,6 +1842,8 @@ GL1     JSR GETCH
         BEQ GL2
         CMPA #127
         BEQ GL2
+        CMPA #27
+        BEQ GLESC
         CMPA #' '
         BLO GL1
         CMPB MAXLEN
@@ -1840,18 +1854,102 @@ GL1     JSR GETCH
         BRA GL1
 GL2     TSTB
         BEQ GL1
-        DECB
+        JSR RUBOUT
+        BRA GL1
+GL3     CLR ,X
+        JSR NEWLINE
+        PULS X,PC
+; sekwencje ESC [ ... lub ESC O ...
+GLESC   JSR GETCH
+        CMPA #'['
+        BEQ GLCSI
+        CMPA #'O'
+        BEQ GLSS3
+        BRA GLCH        ; samo ESC - nastepny znak traktujemy zwyczajnie
+GLCSI   JSR GETCH       ; pomin parametry (cyfry i ';')
+        CMPA #'0'
+        BLO GLFIN
+        CMPA #';'
+        BLS GLCSI
+        BRA GLFIN
+GLSS3   JSR GETCH
+GLFIN   CMPA #'A'
+        BEQ GLUP
+        CMPA #'B'
+        BEQ GLDOWN
+        BRA GL1         ; inne klawisze - bez dzialania
+GLDOWN  JSR ERASEL
+        CLR HPOS
+        BRA GL1
+GLUP    TST HISTON
+        BEQ GL1
+        LDA HPOS
+        CMPA HCNT
+        BHS GL1         ; starszych polecen nie ma
+        JSR ERASEL
+        LDA HPOS
+        INC HPOS
+        LDB #HLEN
+        MUL
+        ADDD #HIST
+        TFR D,U         ; U = wpis historii
+        CLRB
+GLU1    LDA ,U+
+        LBEQ GL1
+        CMPB MAXLEN
+        LBHS GL1
+        STA ,X+
+        INCB
+        JSR PUTC
+        BRA GLU1
+
+; RUBOUT: usuwa ostatni znak linii (X, B) z bufora i z ekranu
+RUBOUT  DECB
         LEAX -1,X
         LDA #8
         JSR PUTC
         LDA #' '
         JSR PUTC
         LDA #8
-        JSR PUTC
-        BRA GL1
-GL3     CLR ,X
-        JSR NEWLINE
-        PULS X,PC
+        JMP PUTC
+
+; ERASEL: usuwa cala wpisana linie
+ERASEL  TSTB
+        BEQ ERL9
+        BSR RUBOUT
+        BRA ERASEL
+ERL9    RTS
+
+; HISTADD: LINEBUF -> poczatek historii (bez pustych linii i powtorzen)
+HISTADD LDX #LINEBUF
+        TST ,X
+        BEQ HA9
+        TST HCNT
+        BEQ HA2
+        LDU #HIST       ; takie samo jak ostatnie?
+HA1     LDA ,X+
+        CMPA ,U+
+        BNE HA2
+        TSTA
+        BNE HA1
+        RTS
+HA2     LDX #HIST+(HMAX-1)*HLEN ; przesun starsze wpisy o jeden
+        LDU #HIST+HMAX*HLEN
+HA3     CMPX #HIST
+        BLS HA4
+        LDA ,-X
+        STA ,-U
+        BRA HA3
+HA4     LDX #LINEBUF
+        LDU #HIST
+HA5     LDA ,X+
+        STA ,U+
+        BNE HA5
+        LDA HCNT
+        CMPA #HMAX
+        BHS HA9
+        INC HCNT
+HA9     RTS
 
 ; =====================================================================
 ;  Wyjscie
@@ -2301,6 +2399,10 @@ DREC    RMB 64          ; rekord opisu dysku (DMA)
 STRSTK  RMB STKSIZE
 STREND  EQU *
         RMB 2           ; zapas na znak konca (VAL)
+HCNT    RMB 1           ; liczba polecen w historii
+HPOS    RMB 1           ; ktore polecenie podpowie strzalka w gore
+HISTON  RMB 1           ; <>0: GETLN obsluguje historie
+HIST    RMB HMAX*HLEN   ; historia polecen, najnowsze pierwsze
 LINEBUF RMB 80
 INBUF   RMB SMAX+2
 DBUF    RMB 512         ; bufor sektora (SAVE/LOAD)

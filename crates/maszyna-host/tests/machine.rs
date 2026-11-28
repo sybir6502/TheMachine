@@ -290,3 +290,59 @@ POKE $FF01,0
     assert_eq!(gry.sectors, 256);
     assert!(lib.find("tmp").is_err());
 }
+
+/// Odtwarza ekran terminala: CR, LF i Backspace (jak widzi go użytkownik).
+fn screen(out: &str) -> Vec<String> {
+    let mut lines: Vec<Vec<char>> = vec![vec![]];
+    let mut col: usize = 0;
+    for ch in out.chars() {
+        match ch {
+            '\n' => {
+                lines.push(vec![]);
+                col = 0;
+            }
+            '\r' => col = 0,
+            '\x08' => col = col.saturating_sub(1),
+            c => {
+                let l = lines.last_mut().unwrap();
+                while l.len() < col {
+                    l.push(' ');
+                }
+                if col < l.len() {
+                    l[col] = c;
+                } else {
+                    l.push(c);
+                }
+                col += 1;
+            }
+        }
+    }
+    lines.into_iter().map(|l| l.into_iter().collect::<String>().trim_end().to_string()).collect()
+}
+
+#[test]
+fn basic_line_editing_history() {
+    let t = TempLib::new("hist");
+    let lib = basic_library(&t.0, "");
+    let (up, down, left, del) = ("\x1b[A", "\x1b[B", "\x1b[D", "\x1b[3~");
+    let input = format!(
+        "B\nPRINT 11\nPRINT 22\n{up}\n{up}{up}\nXYZ{down}PRINT 33\n{up}{down}\nPRI{left}NT 44{del}\n\x1bOA\n\
+         10 INPUT A$:PRINT \"[\";A$;\"]\"\nRUN\n{up}ok\nPOKE $FF01,0\n"
+    );
+    let (out, stop) = library_session(lib, &input);
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    let s = screen(&out);
+    let i = s.iter().position(|l| l == "PRINT 11").unwrap();
+    let expect = [
+        "PRINT 11", "11", "OK", "PRINT 22", "22", "OK",
+        "PRINT 22", "22", "OK", // ↑: ostatnie polecenie
+        "PRINT 11", "11", "OK", // ↑↑: przedostatnie
+        "PRINT 33", "33", "OK", // ↓ czyści wpisane XYZ
+        "",                     // ↑↓: pusta linia (bez OK)
+        "PRINT 44", "44", "OK", // strzałka w bok i Delete pominięte
+        "PRINT 44", "44", "OK", // ESC O A (tryb aplikacji kursora)
+        "10 INPUT A$:PRINT \"[\";A$;\"]\"", "RUN",
+        "? ok", "[ok]", "OK", // w INPUT historia wyłączona
+    ];
+    assert_eq!(&s[i..i + expect.len()], &expect[..], "{s:#?}");
+}

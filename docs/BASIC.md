@@ -25,6 +25,17 @@ Linia zaczynająca się od numeru (1-32767) trafia do programu. Linia o tym samy
 zastępuje starą, a sam numer usuwa linię. Linia bez numeru wykonuje się od razu.
 W jednej linii można umieścić kilka instrukcji, oddzielając je `:`.
 Małe litery poza cudzysłowem są zamieniane na wielkie.
+
+Edycja linii:
+
+| klawisz | działanie |
+|---|---|
+| Backspace | usuwa ostatni znak |
+| strzałka w górę | wstawia poprzednie polecenie; kolejne naciśnięcia sięgają dalej wstecz (8 ostatnich poleceń) |
+| strzałka w dół | czyści linię |
+
+Historia obejmuje polecenia i linie programu wpisane po znaku zachęty, ale nie odpowiedzi
+na `INPUT` (tam strzałka w górę nic nie robi). Kolejne identyczne polecenia są zapamiętywane raz.
 Zmiana programu kasuje zmienne i tablice, bo tablice leżą w pamięci zaraz za programem.
 
 | polecenie | działanie |
@@ -136,7 +147,7 @@ Sektor nagłówka zawiera `"BP"` i długość programu. Na dysku 1 MB mieszczą 
 | obszar | przeznaczenie |
 |---|---|
 | `$1000-…` | interpreter i jego dane (m.in. zmienne tekstowe) |
-| za interpreterem, do `$7FFF` | program, a za nim tablice (razem ok. 19 KB) |
+| za interpreterem, do `$7FFF` | program, a za nim tablice (razem ok. 18 KB) |
 | `$8000-$BFFF` | okno wolne dla programu: `BANK n` włącza w nie dowolną stronę RAM |
 
 Przez `BANK` i `PEEK`/`POKE` program BASIC ma dostęp do całej pamięci Maszyny:
@@ -173,7 +184,7 @@ W programie do komunikatu dochodzi `W LINII n`.
 
 * Brak liczb zmiennoprzecinkowych.
 * Tablice są jednowymiarowe.
-* Linia ma maksymalnie 78 znaków.
+* Linia ma maksymalnie 78 znaków; strzałki w bok nie przesuwają kursora (edytuje się od końca linii).
 * Program jest przechowywany jako tekst (bez tokenizacji), co upraszcza interpreter kosztem prędkości.
 * Znaki wpisane z wyprzedzeniem w chwili `BYE` (już przejęte przez BASIC) nie trafiają do monitora.
 
