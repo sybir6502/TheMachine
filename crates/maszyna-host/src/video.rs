@@ -123,6 +123,7 @@ fn ctrl_letter(k: minifb::Key) -> Option<u8> {
 pub struct VideoWindow {
     window: minifb::Window,
     keys: Arc<AtomicU8>,
+    was_active: bool,
     frame: Vec<u32>,
     scaled: Vec<u32>,
     scale: usize,
@@ -141,21 +142,27 @@ impl VideoWindow {
         .map_err(|e| format!("nie można otworzyć okna: {e}"))?;
         let state = Arc::new(AtomicU8::new(0));
         window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false, keys: state.clone() }));
-        Ok(VideoWindow { window, keys: state, frame: Vec::new(), scaled: Vec::new(), scale })
+        Ok(VideoWindow { window, keys: state, was_active: false, frame: Vec::new(), scaled: Vec::new(), scale })
     }
 
     pub fn is_open(&self) -> bool {
         self.window.is_open()
     }
 
-    /// Stan klawiszy dla rejestru $FF50 (0, gdy okno nie ma fokusu).
+    /// Stan klawiszy dla rejestru $FF50, na podstawie zdarzeń naciśnięcia i puszczenia.
+    ///
+    /// Nie zależy od tego, czy system zgłasza oknu fokus: niektóre środowiska
+    /// (np. Wayland przez XWayland) nie wysyłają zdarzenia FocusIn i wtedy okno
+    /// wydaje się nieaktywne, choć dostaje klawisze. Stan jest zerowany tylko przy
+    /// utracie fokusu, który okno wcześniej miało: puszczenie klawisza w innym oknie
+    /// nie dotrze do Maszyny, więc klawisz nie może „utknąć”.
     pub fn keys(&mut self) -> u8 {
-        if self.window.is_active() {
-            self.keys.load(Ordering::SeqCst)
-        } else {
+        let active = self.window.is_active();
+        if self.was_active && !active {
             self.keys.store(0, Ordering::SeqCst);
-            0
         }
+        self.was_active = active;
+        self.keys.load(Ordering::SeqCst)
     }
 
     /// Rysuje bieżący obraz i obsługuje zdarzenia okna.
