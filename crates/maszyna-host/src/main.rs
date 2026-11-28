@@ -3,6 +3,7 @@
 use maszyna_core::{Machine, StopReason, Storage, SECTOR_SIZE};
 use maszyna_host::disk::{boot_image, error_text, normalize_name, store_label, DiskLibrary, MAX_DISK_KB};
 use maszyna_host::term::ConsoleTerminal;
+use maszyna_host::video::{render_frame, save_png, VideoWindow, FRAME_H, FRAME_W};
 use maszyna_host::{DEFAULT_CLOCK_HZ, MONITOR_ROM};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,6 +21,9 @@ UŻYCIE:
       --mhz N                      taktowanie, 0 = bez ograniczeń (domyślnie 2)
       --rom PLIK                   własny ROM (do 4 KB, mapowany na koniec $FFFF)
       --trace                      ślad wykonania na stderr
+      --video                      okno z obrazem karty graficznej
+      --scale N                    powiększenie okna (domyślnie 3)
+      --png PLIK                   po zakończeniu zapisz ostatnią klatkę obrazu do PNG
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
@@ -117,8 +121,8 @@ fn parse_num(s: &str) -> Result<u32, String> {
 }
 
 fn cmd_run(args: &[String]) -> Result<u8, String> {
-    let o = Opts::parse(args, &["--trace"]);
-    o.check(&["--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace"])?;
+    let o = Opts::parse(args, &["--trace", "--video"]);
+    o.check(&["--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png"])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
         return Err("--ram: od 64 do 4096 KB, wielokrotność 16".into());
@@ -156,6 +160,14 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     let term = ConsoleTerminal::new();
     let quit = term.quit.clone();
+    let mut window = if o.flag("--video") {
+        let scale = o.get(&["--scale"])?.map(parse_num).transpose()?.unwrap_or(3) as usize;
+        Some(VideoWindow::open(scale, term.key_sender(), quit.clone())?)
+    } else {
+        None
+    };
+    let png_out = o.get(&["--png"])?.map(PathBuf::from);
+    let mut last_frame = Instant::now();
     let interactive = term.is_interactive();
     if interactive {
         eprint!("[Maszyna 6809: {ram_kb} KB RAM, {mhz} MHz; Ctrl+] = wyjście]\r\n");
@@ -177,6 +189,15 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             StopReason::Budget => {}
             other => break other,
         }
+        if let Some(w) = window.as_mut() {
+            if last_frame.elapsed() >= Duration::from_millis(20) {
+                w.update(&m.sys);
+                last_frame = Instant::now();
+            }
+            if !w.is_open() {
+                break StopReason::Exit(0);
+            }
+        }
         if quit.load(std::sync::atomic::Ordering::SeqCst) {
             break StopReason::Exit(0);
         }
@@ -193,6 +214,12 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         }
     };
     let regs = m.cpu.r;
+    if let Some(p) = &png_out {
+        let mut frame = Vec::new();
+        render_frame(&m.sys, &mut frame);
+        save_png(p, &frame, FRAME_W, FRAME_H).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    drop(window);
     drop(m); // przywraca tryb konsoli
     match result {
         StopReason::Exit(code) => {

@@ -346,3 +346,55 @@ fn basic_line_editing_history() {
     ];
     assert_eq!(&s[i..i + expect.len()], &expect[..], "{s:#?}");
 }
+
+#[test]
+fn basic_graphics_modes() {
+    use maszyna_core::devices::video::WIDTH;
+    let t = TempLib::new("gfx");
+    let lib = basic_library(&t.0, "");
+    let mut ram = vec![0u8; 512 * 1024];
+    let input = "B
+SCREEN 2:BORDER 5:PALETTE 1,4
+PLOT 0,0,1:PLOT 319,199,3:LINE 10,50,20,50,2:LINE 30,10,30,20,1
+PLOT -5,0:PLOT 400,10:LINE -100,-100,-50,-50
+POKE $FF01,0
+";
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, CLOCK);
+    assert_eq!(m.run(200_000_000), StopReason::Exit(0));
+    let out = m.sys.terminal.host.output_text();
+    assert!(!out.contains('?'), "{out}"); // punkty poza ekranem bez błędu
+    let mut line = [0u8; WIDTH];
+    m.sys.render_line(0, &mut line);
+    assert_eq!(line[0], 4); // PALETTE 1,4
+    m.sys.render_line(199, &mut line);
+    assert_eq!(line[319], 15);
+    m.sys.render_line(50, &mut line);
+    assert!(line[10..=20].iter().all(|&c| c == 13) && line[9] == 0 && line[21] == 0);
+    for y in 10..=20 {
+        m.sys.render_line(y, &mut line);
+        assert_eq!(line[30], 4, "y={y}");
+    }
+    assert_eq!(m.sys.video.border, 5);
+
+    // tryb 3 i tekstowy
+    let t = TempLib::new("gfx2");
+    let lib = basic_library(&t.0, "");
+    let mut ram = vec![0u8; 512 * 1024];
+    let input = "B
+SCREEN 3:PLOT 159,0,12:LINE 0,199,159,0,9
+PLOT 5,5:SCREEN 0
+SCREEN 1:COLOR 14,4:PRINT \"AB\";
+LOCATE 5,3:PRINT 1:PLOT 1,1
+POKE $FF01,0
+";
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, CLOCK);
+    assert_eq!(m.run(200_000_000), StopReason::Exit(0));
+    let out = m.sys.terminal.host.output_text();
+    assert!(out.contains("?ZLY TRYB EKRANU"), "{out}"); // PLOT w trybie tekstowym
+    let page = m.sys.video_page();
+    // ekran tekstowy: "AB" na początku wiersza 0 (żółte na czerwonym), "1" w kolumnie 5 wiersza 3
+    assert_eq!(&page[..2], b"AB");
+    assert_eq!(page[0x400], 0x4E);
+    assert_eq!(page[3 * 40 + 5], b'1');
+    assert_eq!(m.sys.video.mode, 1);
+}

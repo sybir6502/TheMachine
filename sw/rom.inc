@@ -24,3 +24,13 @@ DDMA    EQU $FF25       ; dysk: adres DMA (2 bajty)
 DSIZE   EQU $FF27       ; dysk: pojemnosc wybranego napedu (3 bajty)
 DSEL    EQU $FF2A       ; dysk: wybor napedu 0-3
 DERR    EQU $FF2B       ; dysk: kod bledu ostatniej operacji
+VMODE   EQU $FF40       ; wideo: tryb 0-3
+VPAGE   EQU $FF41       ; wideo: strona RAM z obrazem
+VBORDER EQU $FF42       ; wideo: kolor ramki
+VCTRL   EQU $FF43       ; wideo: b0 = IRQ co klatke
+VSTAT   EQU $FF44       ; wideo: b7 = nowa klatka (odczyt kasuje)
+VFRAMES EQU $FF45       ; wideo: licznik klatek
+VPAL    EQU $FF46       ; wideo: PAL0-3 (kolory trybu 2)
+VCURX   EQU $FF4A       ; wideo: kursor - kolumna
+VCURY   EQU $FF4B       ; wideo: kursor - wiersz
+VCURON  EQU $FF4C       ; wideo: b0 = kursor widoczny

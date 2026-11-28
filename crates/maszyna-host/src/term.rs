@@ -4,7 +4,7 @@ use maszyna_core::Terminal;
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 
 /// Ctrl+] – zakończenie emulatora (jak w telnet).
@@ -13,9 +13,11 @@ pub const QUIT_KEY: u8 = 0x1D;
 /// Terminal na stdin/stdout. W trybie interaktywnym przełącza konsolę w tryb surowy.
 pub struct ConsoleTerminal {
     rx: Receiver<u8>,
+    tx: Sender<u8>,
     out: Vec<u8>,
     pub quit: Arc<AtomicBool>,
     pub eof: bool,
+    stdin_closed: Arc<AtomicBool>,
     raw: bool,
 }
 
@@ -24,8 +26,10 @@ impl ConsoleTerminal {
         let raw = std::io::stdin().is_terminal() && crossterm::terminal::enable_raw_mode().is_ok();
         let quit = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
-        let q = quit.clone();
+        let stdin_closed = Arc::new(AtomicBool::new(false));
+        let (q, closed, tx_in) = (quit.clone(), stdin_closed.clone(), tx.clone());
         std::thread::spawn(move || {
+            let tx = tx_in;
             let mut stdin = std::io::stdin().lock();
             let mut b = [0u8; 1];
             while let Ok(1) = stdin.read(&mut b) {
@@ -37,8 +41,14 @@ impl ConsoleTerminal {
                     break;
                 }
             }
+            closed.store(true, Ordering::SeqCst);
         });
-        ConsoleTerminal { rx, out: Vec::new(), quit, eof: false, raw }
+        ConsoleTerminal { rx, tx, out: Vec::new(), quit, eof: false, stdin_closed, raw }
+    }
+
+    /// Dodatkowe źródło znaków (np. klawiatura okna graficznego).
+    pub fn key_sender(&self) -> Sender<u8> {
+        self.tx.clone()
     }
 
     pub fn is_interactive(&self) -> bool {
@@ -77,9 +87,10 @@ impl Terminal for ConsoleTerminal {
     fn poll(&mut self) -> Option<u8> {
         match self.rx.try_recv() {
             Ok(b) => Some(b),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                self.eof = true;
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => {
+                if self.stdin_closed.load(Ordering::SeqCst) {
+                    self.eof = true;
+                }
                 None
             }
         }

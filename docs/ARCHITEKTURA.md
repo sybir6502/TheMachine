@@ -12,7 +12,8 @@
 │     Cpu ── Bus::read/write ──> System: MMU + ROM + I/O                            │
 │                                  ├─ TerminalPort<T>   ($FF10)                     │
 │                                  ├─ DiskController<S> ($FF20, 4 napędy, DMA)      │
-│                                  └─ Timer 50 Hz       ($FF30)                     │
+│                                  ├─ Timer 50 Hz       ($FF30)                     │
+│                                  └─ Video             ($FF40, obraz w stronie RAM)│
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -61,6 +62,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF2B` | R | dysk: kod błędu ostatniej operacji (0 = brak) |
 | `$FF30` | R/W | zegar: zapis b0 = IRQ włączone; odczyt b7 = tyknięcie (odczyt kasuje) |
 | `$FF31` | R | zegar: licznik tyknięć mod 256 |
+| `$FF40-$FF4C` | | karta graficzna, patrz niżej |
 
 Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
 `$01` czytaj do bufora, `$02` zapisz bufor, `$03` czytaj przez DMA, `$04` zapisz przez DMA.
@@ -94,7 +96,40 @@ Kody błędów (`$FF2B`): 1 nie ma takiego dysku, 2 dysk już istnieje, 3 dysk p
 Nie koliduje z nagłówkiem dysku startowego (bajty 0-7). Program, który nadpisze
 cały sektor 0, kasuje też etykietę.
 
-Przerwania: terminal i zegar zgłaszają **IRQ** (linia poziomowa). FIRQ i NMI są
+### Karta graficzna
+
+Obraz to jedna strona RAM (16 KB, domyślnie strona 4), a program rysuje, zapisując
+do niej bajty, np. po włączeniu jej w okno MMU. Obszar obrazu ma 320×200 punktów
+i otacza go ramka.
+
+| tryb | układ strony obrazu |
+|---|---|
+| 0 wyłączony | – (widać tylko ramkę) |
+| 1 tekst 40×25 | `$0000` 1000 kodów znaków (wiersz po 40), `$0400` 1000 atrybutów: b0-3 kolor znaku, b4-7 tło; znak ≥ 128 rysowany w negatywie |
+| 2 grafika 320×200, 4 kolory | 80 bajtów na linię, 2 bity na punkt (b7-6 to punkt lewy), kolory przez PAL0-3 |
+| 3 grafika 160×200, 16 kolorów | 80 bajtów na linię, 4 bity na punkt (b7-4 to punkt lewy), punkt podwojony w poziomie |
+
+| adres | R/W | znaczenie |
+|---|---|---|
+| `$FF40` | R/W | tryb 0-3 |
+| `$FF41` | R/W | strona RAM z obrazem |
+| `$FF42` | R/W | kolor ramki 0-15 |
+| `$FF43` | R/W | b0 = przerwanie IRQ na początku każdej klatki |
+| `$FF44` | R | b7 = nowa klatka (odczyt kasuje) |
+| `$FF45` | R | licznik klatek (50 na sekundę) |
+| `$FF46-$FF49` | R/W | PAL0-PAL3: kolory 0-15 dla trybu 2 |
+| `$FF4A-$FF4B` | R/W | kursor tekstowy: kolumna, wiersz |
+| `$FF4C` | R/W | b0 = kursor widoczny (miga) |
+
+Paleta 16 kolorów jest stała (`PALETTE_RGB` w `devices/video.rs`); znaki rysuje
+czcionka 8×8 z biblioteki `font8x8` (licencja MIT).
+
+Platforma wyświetla obraz przez `System::render_line(y, &mut [u8; 320])`, które daje
+numery kolorów jednej linii. Na PC tak buduje się klatkę okna (`maszyna run --video`,
+biblioteka minifb) i zrzut PNG (`--png PLIK`). Na Pico 2 ta sama funkcja może karmić
+wyjście HDMI linia po linii, np. na drugim rdzeniu, bez kopii całego obrazu.
+
+Przerwania: terminal, zegar i karta graficzna zgłaszają **IRQ** (linia poziomowa). FIRQ i NMI są
 dostępne w API rdzenia (`Cpu::set_firq`, `Cpu::nmi`) dla przyszłych urządzeń.
 
 ## Monitor w ROM

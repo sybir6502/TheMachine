@@ -13,11 +13,18 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 * **Dyski**: 4 napędy, obrazy z sektorami 512 B, transfer PIO lub DMA; biblioteka dysków
   (tworzenie, podłączanie, usuwanie, etykiety, lista) dostępna z hosta i z wnętrza Maszyny
 * **Zegar 50 Hz** generujący przerwania IRQ
+* **Karta graficzna**: tekst 40×25 w 16 kolorach, grafika 320×200 w 4 kolorach i 160×200
+  w 16 kolorach; obraz w stronie RAM, na PC w osobnym oknie (`--video`)
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
-  zapisem programów i zarządzaniem dyskami (opis w [docs/BASIC.md](docs/BASIC.md))
+  grafiką (`SCREEN`, `PLOT`, `LINE`…), zapisem programów i zarządzaniem dyskami
+  (opis w [docs/BASIC.md](docs/BASIC.md))
+
+| tryb tekstowy | 320×200, 4 kolory | 160×200, 16 kolorów |
+|---|---|---|
+| ![tryb 1](docs/img/tryb1.png) | ![tryb 2](docs/img/tryb2.png) | ![tryb 3](docs/img/tryb3.png) |
 
 ## BASIC
 
@@ -25,14 +32,15 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 ./target/release/maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
 ```
 ```bash
-./target/release/maszyna run --disk basic
+./target/release/maszyna run --disk basic --video
 ```
 
+Opcja `--video` otwiera okno z obrazem karty graficznej; bez niej Maszyna działa w samym terminalu.
 W monitorze wpisz `B`:
 
 ```text
 MASZYNA BASIC v0.2
-18777 bajtow wolnych
+17767 bajtow wolnych
 OK
 10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
 20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
@@ -90,6 +98,7 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 | polecenie | opis |
 |---|---|
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
+| `maszyna run --video [--scale N]` | jak wyżej, z oknem obrazu (można w nim też pisać); `--png PLIK` zapisuje ostatnią klatkę |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
 | `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
@@ -107,6 +116,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 |---|---|
 | `basic.asm` | interpreter MASZYNA BASIC |
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
+| `grafika.bas` | demonstracja trybów graficznych |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
 | `banktest.asm` | przełączanie banków: zapisuje i weryfikuje każdą stronę 16 KB |
@@ -131,10 +141,10 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-30 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+34 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
-biblioteka dysków).
+historia poleceń, grafika; biblioteka dysków, tryby karty graficznej).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

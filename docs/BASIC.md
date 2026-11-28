@@ -61,7 +61,7 @@ Zmiana programu kasuje zmienne i tablice, bo tablice leżą w pamięci zaraz za 
 | `END` / `STOP` | zakończenie programu |
 | `POKE adr,wartość` | zapis bajtu do pamięci |
 | `BANK n` | włącza stronę RAM n (16 KB) w okno `$8000-$BFFF` |
-| `CLS` | czyszczenie ekranu (sekwencja ANSI) |
+| `CLS` | czyszczenie ekranu terminala (ANSI) i obrazu w bieżącym trybie |
 
 ## Zmienne
 
@@ -142,30 +142,68 @@ Nazwy i etykiety mogą być wyrażeniami tekstowymi, np. `MOUNT N$, D`.
 Sektor nagłówka zawiera `"BP"` i długość programu. Na dysku 1 MB mieszczą się wszystkie
 10 slotów, na mniejszym tylko te, które nie wychodzą za jego koniec.
 
+## Grafika
+
+Maszyna ma kartę graficzną. Obraz pokazuje okno uruchomione z opcją `--video`
+(`maszyna run --disk basic --video`); można też wpisywać w nim polecenia jak w terminalu.
+
+| instrukcja | działanie |
+|---|---|
+| `SCREEN n` | tryb obrazu (czyści ekran): 0 wyłączony, 1 tekst 40×25 w 16 kolorach, 2 grafika 320×200 w 4 kolorach, 3 grafika 160×200 w 16 kolorach |
+| `COLOR k [, t]` | kolor rysowania i tekstu (0-15), opcjonalnie kolor tła tekstu |
+| `BORDER k` | kolor ramki wokół obrazu |
+| `PALETTE i, k` | w trybie 2: kolor numer i (0-3) wyświetlany jako kolor k (0-15); po starcie 0, 11, 13, 15 |
+| `PLOT x, y [, k]` | punkt (tryby 2 i 3); bez k – kolorem z `COLOR` |
+| `LINE x1, y1, x2, y2 [, k]` | odcinek (tryby 2 i 3) |
+| `LOCATE kolumna, wiersz` | pozycja tekstu na ekranie (tryb 1) |
+| `VSYNC` | czeka na następną klatkę obrazu (50 na sekundę), do płynnych animacji |
+
+W trybie 2 kolor z `PLOT`/`LINE` to numer 0-3 z palety, w trybie 3 jeden z 16 kolorów.
+Punkty poza ekranem są pomijane, więc odcinki mogą wychodzić poza obraz.
+
+W trybie tekstowym (`SCREEN 1`) na ekranie pojawia się wszystko, co BASIC wypisuje
+i co wpisujesz, z migającym kursorem i przewijaniem. W trybach graficznych tekst
+trafia tylko do terminala.
+
+| kolory 0-15 | |
+|---|---|
+| 0 czarny, 1 granatowy, 2 zielony, 3 morski | 4 czerwony, 5 fioletowy, 6 brązowy, 7 jasnoszary |
+| 8 ciemnoszary, 9 niebieski, 10 jasnozielony, 11 błękitny | 12 jasnoczerwony, 13 różowy, 14 żółty, 15 biały |
+
+Przykład (`sw/grafika.bas`):
+
+```basic
+20 SCREEN 3:BORDER 1
+30 FOR I=0 TO 159 STEP 2:LINE 80,100,I,0,1+I/2 MOD 15:NEXT
+```
+
+![Tryb 3: 160×200, 16 kolorów](img/tryb3.png)
+
 ## Pamięć i banki
 
 | obszar | przeznaczenie |
 |---|---|
 | `$1000-…` | interpreter i jego dane (m.in. zmienne tekstowe) |
-| za interpreterem, do `$7FFF` | program, a za nim tablice (razem ok. 18 KB) |
-| `$8000-$BFFF` | okno wolne dla programu: `BANK n` włącza w nie dowolną stronę RAM |
+| za interpreterem, do `$7FFF` | program, a za nim tablice (razem ok. 17 KB) |
+| `$8000-$BFFF` | okno wolne dla programu: `BANK n` włącza w nie dowolną stronę RAM (BASIC na chwilę włącza tu też stronę obrazu, przy rysowaniu) |
 
 Przez `BANK` i `PEEK`/`POKE` program BASIC ma dostęp do całej pamięci Maszyny:
 
 ```basic
-10 FOR B=4 TO 31: BANK B: POKE $8000,B: NEXT B
-20 FOR B=4 TO 31: BANK B: PRINT PEEK($8000);" ";: NEXT B
+10 FOR B=5 TO 31: BANK B: POKE $8000,B: NEXT B
+20 FOR B=5 TO 31: BANK B: PRINT PEEK($8000);" ";: NEXT B
 30 BANK 2
 ```
 
 Strony 0 i 1 zajmuje sam BASIC, program i tablice. Strona 2 to standardowa zawartość okna,
-a strona 3 leży pod ROM i I/O. Bezpiecznie można więc używać stron od 4 wzwyż.
+strona 3 leży pod ROM i I/O, a strona 4 to pamięć obrazu. Bezpiecznie można więc używać stron od 5 wzwyż.
 
 ## Komunikaty błędów
 
 | komunikat | znaczenie |
 |---|---|
 | `?BLAD SKLADNI` | niezrozumiała instrukcja |
+| `?ZLY TRYB EKRANU` | `PLOT`/`LINE` poza trybem graficznym albo `SCREEN` spoza 0-3 |
 | `?ZLY TYP` | tekst tam, gdzie oczekiwano liczby, lub odwrotnie |
 | `?ZLY INDEKS` | indeks tablicy poza zakresem |
 | `?TABLICA JUZ ISTNIEJE` | powtórny `DIM` |

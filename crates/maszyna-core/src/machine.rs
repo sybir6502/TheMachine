@@ -24,6 +24,7 @@
 //! $FF10-$FF12        terminal (patrz devices::terminal)
 //! $FF20-$FF2B        dysk, 4 napędy (patrz devices::disk)
 //! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
+//! $FF40-$FF4C        karta graficzna (patrz devices::video)
 //! ```
 
 use crate::bus::Bus;
@@ -31,6 +32,7 @@ use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
 use crate::devices::terminal::TerminalPort;
 use crate::devices::timer::Timer;
+use crate::devices::video::{Video, WIDTH};
 use crate::devices::{DiskRecord, Storage, Terminal, RECORD_SIZE, SECTOR_SIZE};
 
 pub const PAGE_SIZE: usize = 0x4000;
@@ -53,6 +55,7 @@ pub struct System<'a, T: Terminal, D: Storage> {
     pub terminal: TerminalPort<T>,
     pub disk: DiskController<D>,
     pub timer: Timer,
+    pub video: Video,
     pub exit_code: Option<u8>,
     poll_acc: u32,
 }
@@ -75,6 +78,17 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.pages
     }
 
+    /// Strona RAM, którą wyświetla karta graficzna.
+    pub fn video_page(&self) -> &[u8] {
+        let p = self.video.page as usize % self.pages;
+        &self.ram[p * PAGE_SIZE..(p + 1) * PAGE_SIZE]
+    }
+
+    /// Jedna linia obrazu (0-199) jako numery kolorów 0-15; patrz [`crate::devices::video`].
+    pub fn render_line(&self, y: usize, out: &mut [u8; WIDTH]) {
+        self.video.render_line(self.video_page(), y, out);
+    }
+
     fn reset(&mut self) {
         self.mmu = [0, 1, 2, 3];
         self.rom_enabled = true;
@@ -82,14 +96,16 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.terminal.reset();
         self.disk.reset();
         self.timer.reset();
+        self.video.reset();
     }
 
     pub fn irq(&self) -> bool {
-        self.terminal.irq() || self.timer.irq()
+        self.terminal.irq() || self.timer.irq() || self.video.irq()
     }
 
     fn tick(&mut self, cycles: u32) {
         self.timer.tick(cycles);
+        self.video.tick(cycles);
         self.poll_acc += cycles;
         if self.poll_acc >= TERM_POLL_CYCLES {
             self.poll_acc = 0;
@@ -107,6 +123,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x10..=0x1F => self.terminal.read(off - 0x10),
             0x20..=0x2F => self.disk.read(off - 0x20),
             0x30..=0x3F => self.timer.read(off - 0x30),
+            0x40..=0x4F => self.video.read(off - 0x40),
             _ => 0xFF,
         }
     }
@@ -156,6 +173,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
                 }
             },
             0x30..=0x3F => self.timer.write(off - 0x30, val),
+            0x40..=0x4F => self.video.write(off - 0x40, val),
             _ => {}
         }
     }
@@ -221,6 +239,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 terminal: TerminalPort::new(terminal),
                 disk: DiskController::new(disk),
                 timer: Timer::new(clock_hz),
+                video: Video::new(clock_hz),
                 exit_code: None,
                 poll_acc: 0,
             },

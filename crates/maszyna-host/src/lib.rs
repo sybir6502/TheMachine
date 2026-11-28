@@ -3,6 +3,7 @@
 
 pub mod disk;
 pub mod term;
+pub mod video;
 
 /// ROM monitora (4 KB od $F000), asemblowany z `rom/monitor.asm` podczas kompilacji.
 pub static MONITOR_ROM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/monitor.bin"));

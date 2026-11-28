@@ -3,6 +3,7 @@
 pub mod disk;
 pub mod terminal;
 pub mod timer;
+pub mod video;
 
 pub const SECTOR_SIZE: usize = 512;
 

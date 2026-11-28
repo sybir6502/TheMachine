@@ -55,6 +55,12 @@ COLD    LDS #STACKT
         CLR CURDRV
         CLR HCNT
         CLR HISTON
+        CLR SCRMODE     ; obraz wylaczony, kolory domyslne
+        CLR VMODE
+        LDA #$1F        ; tekst: bialy na granatowym
+        STA TATTR
+        LDA #15
+        STA PCOL
         JSR DONEW
         JSR SHOWFREE
 READY   LDS #STACKT
@@ -477,6 +483,7 @@ S_BANK  JSR EXPR
 
 S_CLS   LDX #MCLS
         JSR PUTSX
+        JSR SCLEAR
         CLR COL
         JMP NEXTST
 
@@ -1850,14 +1857,14 @@ GLCH    CMPA #13
         BHS GL1
         STA ,X+
         INCB
-        JSR PUTC
+        JSR ECHO
         BRA GL1
 GL2     TSTB
         BEQ GL1
         JSR RUBOUT
         BRA GL1
 GL3     CLR ,X
-        JSR NEWLINE
+        JSR NEWLINE     ; (NEWLINE -> OUTCH -> takze ekran)
         PULS X,PC
 ; sekwencje ESC [ ... lub ESC O ...
 GLESC   JSR GETCH
@@ -1900,18 +1907,18 @@ GLU1    LDA ,U+
         LBHS GL1
         STA ,X+
         INCB
-        JSR PUTC
+        JSR ECHO
         BRA GLU1
 
 ; RUBOUT: usuwa ostatni znak linii (X, B) z bufora i z ekranu
 RUBOUT  DECB
         LEAX -1,X
         LDA #8
-        JSR PUTC
+        JSR ECHO
         LDA #' '
-        JSR PUTC
+        JSR ECHO
         LDA #8
-        JMP PUTC
+        JMP ECHO
 
 ; ERASEL: usuwa cala wpisana linie
 ERASEL  TSTB
@@ -1952,11 +1959,401 @@ HA5     LDA ,X+
 HA9     RTS
 
 ; =====================================================================
+;  Grafika
+;  Obraz lezy w stronie VPAGE; na czas rysowania wlaczamy ja w okno 2
+;  ($8000-$BFFF), a potem przywracamy poprzednie mapowanie (BANK).
+; =====================================================================
+VWIN    EQU $8000
+
+VMAP    PSHS A
+        LDA SLOT2
+        STA VSAVE
+        LDA VPAGE
+        STA SLOT2
+        PULS A,PC
+
+VUNMAP  PSHS A
+        LDA VSAVE
+        STA SLOT2
+        PULS A,PC
+
+; SCREEN n - tryb obrazu: 0 wylaczony, 1 tekst 40x25, 2 grafika 320x200
+;            w 4 kolorach, 3 grafika 160x200 w 16 kolorach
+S_SCRN  JSR EXPR
+        CMPD #3
+        LBHI ERRMODE
+        STB VMODE
+        STB SCRMODE
+        JSR SCLEAR
+        JMP NEXTST
+
+; SCLEAR: czysci ekran w biezacym trybie
+SCLEAR  PSHS D,X
+        JSR VMAP
+        LDA SCRMODE
+        CMPA #1
+        BEQ SCTX
+        CLR VCURON
+        TSTA
+        BEQ SCLX
+        LDX #VWIN
+SCLG    CLR ,X+
+        CMPX #VWIN+16000
+        BLO SCLG
+        BRA SCLX
+SCTX    LDX #VWIN
+        LDA #' '
+        LDB TATTR
+SCT1    STA ,X
+        STB $400,X
+        LEAX 1,X
+        CMPX #VWIN+1000
+        BLO SCT1
+        CLR CROW
+        CLR CCOL
+        JSR SETCUR
+        LDA #1
+        STA VCURON
+SCLX    JSR VUNMAP
+        PULS D,X,PC
+
+SETCUR  PSHS A
+        LDA CCOL
+        STA VCURX
+        LDA CROW
+        STA VCURY
+        PULS A,PC
+
+; SCRCH: znak z A takze na ekran tekstowy (gdy SCREEN 1). Zachowuje rejestry.
+SCRCH   PSHS CC,D,X
+        LDB SCRMODE
+        CMPB #1
+        BNE SCX9
+        JSR VMAP
+        CMPA #13
+        BEQ SCCR
+        CMPA #10
+        BEQ SCLF
+        CMPA #8
+        BEQ SCBS
+        CMPA #' '
+        BLO SCXU
+        CMPA #$7F
+        BEQ SCXU
+        PSHS A
+        LDA CROW
+        LDB #40
+        MUL
+        ADDB CCOL
+        ADCA #0
+        ADDD #VWIN
+        TFR D,X
+        PULS A
+        STA ,X
+        LDB TATTR
+        STB $400,X
+        INC CCOL
+        LDB CCOL
+        CMPB #40
+        BLO SCXU
+        CLR CCOL
+        JSR SCROLLN
+        BRA SCXU
+SCCR    CLR CCOL
+        BRA SCXU
+SCLF    JSR SCROLLN
+        BRA SCXU
+SCBS    TST CCOL
+        BEQ SCXU
+        DEC CCOL
+SCXU    JSR SETCUR
+        JSR VUNMAP
+SCX9    PULS CC,D,X,PC
+
+; SCROLLN: nastepny wiersz; na dole przewija ekran o wiersz
+SCROLLN INC CROW
+        LDB CROW
+        CMPB #25
+        BLO SCN9
+        DEC CROW
+        LDX #VWIN
+SCN1    LDA 40,X
+        STA ,X
+        LDA $428,X
+        STA $400,X
+        LEAX 1,X
+        CMPX #VWIN+960
+        BLO SCN1
+        LDA #' '
+        LDB TATTR
+SCN2    STA ,X
+        STB $400,X
+        LEAX 1,X
+        CMPX #VWIN+1000
+        BLO SCN2
+SCN9    RTS
+
+; ECHO: echo znaku z klawiatury (terminal i ekran)
+ECHO    JSR PUTC
+        JMP SCRCH
+
+; COLOR k [, tlo] - kolor rysowania i tekstu (0-15)
+S_COLOR JSR EXPR
+        ANDB #15
+        STB PCOL
+        PSHS B
+        LDA TATTR
+        ANDA #$F0
+        ORA ,S+
+        STA TATTR
+        JSR SKIPSP
+        CMPA #','
+        BNE SCO9
+        LEAY 1,Y
+        JSR EXPR
+        ANDB #15
+        ASLB
+        ASLB
+        ASLB
+        ASLB
+        PSHS B
+        LDA TATTR
+        ANDA #$0F
+        ORA ,S+
+        STA TATTR
+SCO9    JMP NEXTST
+
+; BORDER k - kolor ramki
+S_BORD  JSR EXPR
+        STB VBORDER
+        JMP NEXTST
+
+; PALETTE i, k - kolor numer i (0-3) w trybie 2 = kolor k (0-15)
+S_PAL   JSR EXPR
+        CMPD #3
+        LBHI ERRIDX
+        PSHS B
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        LDX #VPAL
+        PULS A
+        STB A,X
+        JMP NEXTST
+
+; LOCATE kolumna, wiersz - pozycja tekstu na ekranie (SCREEN 1)
+S_LOC   JSR EXPR
+        JSR CLAMP8
+        CMPB #39
+        BLS SLC1
+        LDB #39
+SLC1    STB CCOL
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        JSR CLAMP8
+        CMPB #24
+        BLS SLC2
+        LDB #24
+SLC2    STB CROW
+        JSR SETCUR
+        JMP NEXTST
+
+; VSYNC - czeka na poczatek nastepnej klatki obrazu (50 Hz)
+S_VSYNC LDA VSTAT
+SVS1    LDA VSTAT
+        BPL SVS1
+        JMP NEXTST
+
+; GFXMODE: blad, jesli nie ma trybu graficznego
+GFXMODE LDA SCRMODE
+        CMPA #2
+        LBLO ERRMODE
+        RTS
+
+; XYARG: x , y -> PX, PY
+XYARG   JSR EXPR
+        STD PX
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        STD PY
+        RTS
+
+; OPTCOL: opcjonalnie ", kolor" -> PCOL
+OPTCOL  JSR SKIPSP
+        CMPA #','
+        BNE OPC9
+        LEAY 1,Y
+        JSR EXPR
+        STB PCOL
+OPC9    RTS
+
+; PLOT x, y [, kolor]
+S_PLOT  JSR GFXMODE
+        JSR XYARG
+        JSR OPTCOL
+        JSR VMAP
+        JSR PSET
+        JSR VUNMAP
+        JMP NEXTST
+
+; LINE x1, y1, x2, y2 [, kolor]
+S_LINE  JSR GFXMODE
+        JSR XYARG
+        LDD PX
+        STD LX
+        LDD PY
+        STD LY
+        LDB #','
+        JSR EXPECT
+        JSR XYARG
+        LDD PX
+        STD LX2
+        LDD PY
+        STD LY2
+        JSR OPTCOL
+        JSR VMAP
+        JSR DOLINE
+        JSR VUNMAP
+        JMP NEXTST
+
+; DOLINE: odcinek LX,LY - LX2,LY2 (algorytm Bresenhama)
+DOLINE  LDD #1
+        STD LSX
+        STD LSY
+        LDD LX2
+        SUBD LX
+        BPL DL10
+        JSR NEGD
+        LDX #-1
+        STX LSX
+DL10    STD LDXV        ; |dx|
+        LDD LY2
+        SUBD LY
+        BMI DL11
+        JSR NEGD        ; dy >= 0: zapisz -dy
+        BRA DL12
+DL11    LDX #-1
+        STX LSY
+DL12    STD LDYV        ; -|dy|
+        ADDD LDXV
+        STD LERR
+DLLOOP  LDD LX
+        STD PX
+        LDD LY
+        STD PY
+        JSR PSET
+        LDD LX
+        CMPD LX2
+        BNE DL13
+        LDD LY
+        CMPD LY2
+        BEQ DLEND
+DL13    LDD LERR
+        ASLB
+        ROLA
+        STD LE2         ; e2 = 2*err
+        CMPD LDYV
+        BLT DL14        ; e2 >= dy: krok w x
+        LDD LERR
+        ADDD LDYV
+        STD LERR
+        LDD LX
+        ADDD LSX
+        STD LX
+DL14    LDD LE2
+        CMPD LDXV
+        BGT DLLOOP      ; e2 <= dx: krok w y
+        LDD LERR
+        ADDD LDXV
+        STD LERR
+        LDD LY
+        ADDD LSY
+        STD LY
+        BRA DLLOOP
+DLEND   RTS
+
+; PSET: punkt PX,PY w kolorze PCOL (obraz wlaczony w okno 2).
+;  Punkty poza ekranem sa pomijane.
+PSET    LDD PY
+        BMI PST9
+        CMPD #200
+        BHS PST9
+        LDA SCRMODE
+        CMPA #2
+        BEQ PST2
+        CMPA #3
+        BEQ PST3
+PST9    RTS
+PST2    LDD PX          ; 320x200, 4 punkty w bajcie
+        BMI PST9
+        CMPD #320
+        BHS PST9
+        LSRA
+        RORB
+        LSRA
+        RORB
+        PSHS D
+        LDA PY+1
+        LDB #80
+        MUL
+        ADDD ,S++
+        ADDD #VWIN
+        TFR D,X
+        LDB PX+1
+        ANDB #3
+        LDU #MASK2
+        LDA B,U         ; maska punktu
+        PSHS A
+        LDB PCOL
+        ANDB #3
+        LDU #CBYTE2
+        LDB B,U         ; kolor powtorzony w calym bajcie
+        BRA PSTW
+PST3    LDD PX          ; 160x200, 2 punkty w bajcie
+        BMI PST9
+        CMPD #160
+        BHS PST9
+        LSRA
+        RORB
+        PSHS D
+        LDA PY+1
+        LDB #80
+        MUL
+        ADDD ,S++
+        ADDD #VWIN
+        TFR D,X
+        LDA #$F0
+        LDB PX+1
+        ANDB #1
+        BEQ PST31
+        LDA #$0F
+PST31   PSHS A
+        LDB PCOL
+        ANDB #15
+        LDA #$11
+        MUL
+; PSTW: X = bajt, ,S = maska, B = kolor w calym bajcie
+PSTW    ANDB ,S
+        LDA ,S+
+        COMA
+        ANDA ,X
+        PSHS B
+        ORA ,S+
+        STA ,X
+        RTS
+
+MASK2   FCB $C0,$30,$0C,$03
+CBYTE2  FCB $00,$55,$AA,$FF
+
+; =====================================================================
 ;  Wyjscie
 ; =====================================================================
 OUTCH   TST TOSTR
         BNE OCSTR
         JSR PUTC
+        JSR SCRCH       ; kopia na ekranie tekstowym
         CMPA #13
         BNE OC1
         CLR COL
@@ -1972,18 +2369,18 @@ OCSTR   PSHS X          ; STR$: znaki trafiaja do tekstu
         PULS X,PC
 
 NEWLINE LDA #13
-        BSR OUTCH
+        JSR OUTCH
         LDA #10
         BRA OUTCH
 
 PUTSX   LDA ,X+
         BEQ PX1
-        BSR OUTCH
+        JSR OUTCH
         BRA PUTSX
 PX1     RTS
 
 TABZ    LDA #' '
-        BSR OUTCH
+        JSR OUTCH
         LDA COL
         ANDA #7
         BNE TABZ
@@ -1994,7 +2391,7 @@ PRNUM   TSTA
         BPL PRUNS
         PSHS D
         LDA #'-'
-        BSR OUTCH
+        JSR OUTCH
         PULS D
         JSR NEGD
 ; PRUNS: D bez znaku dziesietnie
@@ -2016,7 +2413,7 @@ PU3     PSHS D
         BNE PU5
 PU4     INC STARTED
         ADDA #'0'
-        BSR OUTCH
+        JSR OUTCH
 PU5     PULS D
         LEAX 2,X
         CMPX #POW10+10
@@ -2096,6 +2493,8 @@ ERRREDM LDX #MREDIM
 ERRSTR  LDX #MSTR
         BRA ERROR
 ERRDRV  LDX #MDRV
+        BRA ERROR
+ERRMODE LDX #MMODE
         BRA ERROR
 ERRLNUM LDX #MLNUM
 ERROR   TST COL
@@ -2208,6 +2607,30 @@ STMTAB  FCC "PRINT"
         FCC "LABEL"
         FCB 0
         FDB S_LABEL
+        FCC "SCREEN"
+        FCB 0
+        FDB S_SCRN
+        FCC "COLOR"
+        FCB 0
+        FDB S_COLOR
+        FCC "BORDER"
+        FCB 0
+        FDB S_BORD
+        FCC "PALETTE"
+        FCB 0
+        FDB S_PAL
+        FCC "LOCATE"
+        FCB 0
+        FDB S_LOC
+        FCC "PLOT"
+        FCB 0
+        FDB S_PLOT
+        FCC "LINE"
+        FCB 0
+        FDB S_LINE
+        FCC "VSYNC"
+        FCB 0
+        FDB S_VSYNC
         FCB 0
 
 FUNTAB  FCC "RND"
@@ -2322,6 +2745,8 @@ MSTR    FCC "?ZA DLUGI TEKST"
         FCB 0
 MDRV    FCC "?NAPED 0-3"
         FCB 0
+MMODE   FCC "?ZLY TRYB EKRANU"
+        FCB 0
 MDNF    FCC "?NIE MA TAKIEGO DYSKU"
         FCB 0
 MDEX    FCC "?DYSK JUZ ISTNIEJE"
@@ -2384,6 +2809,24 @@ GSTEND  EQU *
 FSTACK  RMB 10*8        ; FOR: 8 poziomow
 FSTEND  EQU *
 CURDRV  RMB 1           ; naped dla SAVE/LOAD
+SCRMODE RMB 1           ; tryb obrazu (kopia VMODE)
+VSAVE   RMB 1           ; mapowanie okna 2 sprzed VMAP
+CROW    RMB 1           ; kursor tekstu na ekranie
+CCOL    RMB 1
+TATTR   RMB 1           ; atrybut tekstu: tlo*16 + kolor
+PCOL    RMB 1           ; kolor rysowania
+PX      RMB 2
+PY      RMB 2
+LX      RMB 2           ; LINE: biezacy punkt, koniec, kroki, blad
+LY      RMB 2
+LX2     RMB 2
+LY2     RMB 2
+LDXV    RMB 2
+LDYV    RMB 2
+LSX     RMB 2
+LSY     RMB 2
+LERR    RMB 2
+LE2     RMB 2
 DIDX    RMB 2
 HEAPP   RMB 2           ; pierwszy wolny bajt sterty tablic
 STRSP   RMB 2           ; szczyt stosu tekstow tymczasowych
