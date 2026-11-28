@@ -119,3 +119,36 @@ fn rom_api_table_matches_include() {
     let end = rom.symbol("ROMEND").unwrap();
     assert!(end < 0xFF00, "ROM za duży: ${end:04X}");
 }
+
+#[test]
+fn basic_interpreter() {
+    let mut disk = boot_image(&sw("basic.asm").0, 0x1000, 0x1000, 1024).unwrap();
+    let input = "B
+10 FOR I=1 TO 3
+20 GOSUB 100
+30 NEXT I
+40 PRINT \"S=\";S
+50 END
+100 S=S+I*I:RETURN
+RUN
+PRINT 7/2, -7 MOD 3, 2+3*4, (1<2) AND (3>2), $10
+SAVE 2
+NEW
+LOAD 2
+LIST 20
+BANK 9:POKE $8000,77:BANK 10:POKE $8000,88:BANK 9:PRINT PEEK($8000):BANK 2
+PRINT 1/0
+BYE
+Q
+";
+    let (out, stop, _) = session(Some(&mut disk), 512, input, 200_000_000);
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    assert!(out.contains("MASZYNA BASIC"), "{out}");
+    assert!(out.contains("S=14\r\n"), "{out}");
+    assert!(out.contains("3       -1      14      1       16"), "{out}");
+    assert!(out.contains("20 GOSUB 100\r\nOK"), "{out}");
+    assert!(out.contains("77\r\n"), "{out}");
+    assert!(out.contains("?DZIELENIE PRZEZ ZERO"), "{out}");
+    // program zapisany w slocie 2 (LBA 128 + 2*64)
+    assert_eq!(&disk[256 * 512..256 * 512 + 2], b"BP");
+}

@@ -13,6 +13,30 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
+* **MASZYNA BASIC**: interpreter BASIC-a z zapisem programów na dysku (opis w [docs/BASIC.md](docs/BASIC.md))
+
+## BASIC
+
+```bash
+./target/release/maszyna mkdisk basic.img --boot sw/basic.asm
+```
+```bash
+./target/release/maszyna run --disk basic.img
+```
+
+W monitorze wpisz `B`:
+
+```text
+MASZYNA BASIC v0.1
+24779 bajtow wolnych
+OK
+10 FOR I=1 TO 3: PRINT I;" ";I*I: NEXT I
+RUN
+1 1
+2 4
+3 9
+OK
+```
 
 ## Szybki start (Ubuntu)
 
@@ -61,7 +85,10 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 
 | plik | co pokazuje |
 |---|---|
+| `basic.asm` | interpreter MASZYNA BASIC |
+| `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `hello.asm` | wywołania API monitora |
+| `litera.asm` | najmniejszy program: wypisuje „A” |
 | `banktest.asm` | przełączanie banków: zapisuje i weryfikuje każdą stronę 16 KB |
 | `timer.asm` | przerwania IRQ zegara 50 Hz, rozkaz `SYNC` |
 | `rom.inc` | adresy API monitora i rejestrów I/O do dołączania (`INCLUDE`) |
@@ -75,6 +102,7 @@ crates/maszyna-host   program `maszyna` dla Linuksa: terminal, dysk w pliku, CLI
 rom/monitor.asm       źródło ROM (asemblowane automatycznie przy `cargo build`)
 sw/                   programy przykładowe
 docs/ARCHITEKTURA.md  mapa pamięci, rejestry urządzeń, API ROM, przenoszenie na MCU
+docs/BASIC.md         opis języka MASZYNA BASIC
 ```
 
 ## Testy
@@ -83,9 +111,9 @@ docs/ARCHITEKTURA.md  mapa pamięci, rejestry urządzeń, API ROM, przenoszenie 
 cargo test
 ```
 
-24 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+25 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
-banki 256/512 KB, zapis i odczyt dysku, przerwania zegara).
+banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 
