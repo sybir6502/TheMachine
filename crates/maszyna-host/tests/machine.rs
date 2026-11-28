@@ -603,3 +603,46 @@ fn monitor_disassembler_round_trip() {
         assert!(out.contains(want), "brak: {want}");
     }
 }
+
+/// Demo: 50 klatek na sekundę, muzyka w przerwaniu, sprzątanie po Q.
+#[test]
+fn demo_runs_at_full_frame_rate() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/demo.asm");
+    let a = maszyna_asm::assemble_file(&p).unwrap();
+    let (lo, hi) = a.range().unwrap();
+    let mut disk = boot_image(&a.image(lo, hi, 0), lo, a.entry.unwrap(), 64).unwrap();
+    let sym = |n: &str| a.symbol(n).unwrap();
+    let mut ram = vec![0u8; 512 * 1024];
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new("B\n"), RamDisk { data: &mut disk }, CLOCK);
+    m.sys.sound.set_sample_rate(22_050);
+    let peek = |m: &mut Machine<ScriptTerminal, RamDisk>, addr: u16| {
+        let p = m.sys.phys(addr);
+        m.sys.ram()[p]
+    };
+    // po wyjściu z dema wektor IRQ w RAM ma znowu wskazywać obsługę z monitora
+    let rom = maszyna_asm::assemble_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom/monitor.asm")).unwrap();
+    let irq_before = rom.symbol("NOINT").unwrap();
+    m.run(CLOCK as u64); // start dema
+    assert_eq!(m.sys.video.mode, 3);
+    let t0 = peek(&mut m, sym("TIME"));
+    let mut audio = [0i16; 4096];
+    let mut loud = 0;
+    for _ in 0..100 {
+        m.run(CLOCK as u64 / 50);
+        let n = m.sys.sound.read_samples(&mut audio);
+        loud += audio[..n].iter().filter(|s| s.abs() > 2000).count();
+    }
+    let frames = peek(&mut m, sym("TIME")).wrapping_sub(t0);
+    assert!((98..=101).contains(&frames), "klatek w 2 s: {frames} (oczekiwane 100)");
+    assert!(loud > 3_000, "muzyka gra: {loud} głośnych próbek w 2 s"); // nuty szybko gasną, są pauzy
+    // napis się przesuwa: w obszarze napisu są zapalone punkty
+    let page = m.sys.video_page();
+    assert!(page[sym("SCRY") as usize * 80..][..16 * 80].iter().any(|&b| b != 0));
+
+    m.sys.terminal.host.input.extend(b"q");
+    m.run(CLOCK as u64 / 5);
+    assert_eq!(m.sys.video.mode, 0);
+    assert_eq!(u16::from_be_bytes([peek(&mut m, 0x0106), peek(&mut m, 0x0107)]), irq_before);
+    assert_eq!((m.sys.sound.reg(8), m.sys.sound.reg(9), m.sys.sound.reg(10)), (0, 0, 0));
+    assert!(m.sys.terminal.host.output_text().ends_with("> "));
+}

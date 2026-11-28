@@ -81,6 +81,25 @@ spacja wyrzuca piłkę, Q kończy grę. Gra ma efekty dźwiękowe: odbicia, rozb
 
 ![CEGIEŁKI](docs/img/cegielki.png)
 
+## Demo
+
+Pokaz możliwości Maszyny w asemblerze 6809 (`sw/demo.asm`): gwiazdy w trzech warstwach,
+paski falujące po sinusoidzie, tęczowy przewijany napis i wskaźniki głośności, a do tego
+muzyka na trzech kanałach (melodia, bas, perkusja z szumu) grana w przerwaniu zegara 50 Hz.
+Ramka błyska w rytm stopy. Całość mieści się w 40 000 cykli na klatkę, więc chodzi płynnie
+w 50 klatkach na sekundę.
+
+```bash
+./target/release/maszyna disk create demo --boot sw/demo.asm --label "DEMO 6809"
+```
+```bash
+./target/release/maszyna run --disk demo --video --sound
+```
+
+W terminalu wpisz `B`; `Q` kończy demo.
+
+![Demo](docs/img/demo.png)
+
 ## Szybki start (Ubuntu)
 
 ```bash
@@ -150,6 +169,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `grafika.bas` | demonstracja trybów graficznych |
 | `gama.bas` | gama c-dur na generatorze dźwięku |
+| `demo.asm` | demo: gwiazdy, paski, przewijany napis i muzyka w przerwaniu (asembler) |
 | `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
@@ -175,12 +195,13 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-41 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+42 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
 dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deasembler monitora
-(każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem).
+(każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem), demo
+(50 klatek na sekundę, muzyka, sprzątanie po wyjściu).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 
