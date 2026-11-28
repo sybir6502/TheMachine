@@ -119,6 +119,31 @@ fn ctrl_letter(k: minifb::Key) -> Option<u8> {
     letters.iter().position(|&l| l == k).map(|i| i as u8 + 1)
 }
 
+/// Czytelny opis błędu otwarcia okna, z podpowiedzią, co sprawdzić.
+fn window_error(e: minifb::Error) -> String {
+    let detail = match &e {
+        minifb::Error::WindowCreate(d) => d.clone(),
+        other => format!("{other:?}"),
+    };
+    let var = |n: &str| std::env::var(n).unwrap_or_else(|_| "(nie ustawiona)".into());
+    let hint = if detail.contains("XOpenDisplay") {
+        format!(
+            "brak połączenia z serwerem X (DISPLAY={}, XDG_SESSION_TYPE={}).\n\
+             Uruchom Maszynę z terminala otwartego w sesji graficznej; w sesji Wayland\n\
+             okno działa przez XWayland (zwykle DISPLAY=:0).",
+            var("DISPLAY"),
+            var("XDG_SESSION_TYPE")
+        )
+    } else if detail.contains("XCursor") {
+        "brak biblioteki libXcursor; zainstaluj ją: sudo apt install libxcursor1".into()
+    } else if detail.contains("Xlib") {
+        "brak biblioteki libX11; zainstaluj ją: sudo apt install libx11-6".into()
+    } else {
+        String::new()
+    };
+    format!("nie można otworzyć okna: {detail}\n{hint}")
+}
+
 /// Okno z obrazem Maszyny.
 pub struct VideoWindow {
     window: minifb::Window,
@@ -139,7 +164,7 @@ impl VideoWindow {
             FRAME_H * scale,
             minifb::WindowOptions::default(),
         )
-        .map_err(|e| format!("nie można otworzyć okna: {e}"))?;
+        .map_err(window_error)?;
         let state = Arc::new(AtomicU8::new(0));
         window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false, keys: state.clone() }));
         Ok(VideoWindow { window, keys: state, was_active: false, frame: Vec::new(), scaled: Vec::new(), scale })

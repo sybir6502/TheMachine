@@ -191,7 +191,12 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut last_frame = Instant::now();
     let interactive = term.is_interactive();
     if interactive {
-        eprint!("[Maszyna 6809: {ram_kb} KB RAM, {mhz} MHz; Ctrl+] = wyjście]\r\n");
+        let sound = match (&player, o.flag("--sound")) {
+            (Some(p), _) => format!("dźwięk: {}", p.name),
+            (None, true) => "dźwięk: brak odtwarzacza".into(),
+            (None, false) => "bez dźwięku (--sound)".into(),
+        };
+        eprint!("[Maszyna 6809: {ram_kb} KB RAM, {mhz} MHz, {sound}; Ctrl+] = wyjście]\r\n");
     }
 
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
