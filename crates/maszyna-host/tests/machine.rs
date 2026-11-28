@@ -511,3 +511,95 @@ POKE $FF01,0
     assert_eq!((r[2], r[7]), (100, 0x3F));
     assert_eq!((r[8], r[9], r[10]), (0, 0, 0));
 }
+
+/// Deasembler monitora (polecenie U): tekst każdej linii, złożony z powrotem
+/// assemblerem Maszyny, daje dokładnie te same bajty.
+#[test]
+fn monitor_disassembler_round_trip() {
+    // każdy kod (strona 0, 2, 3) w osobnym 8-bajtowym polu; argumenty = $12 (NOP),
+    // więc resztę pola deasembler czyta jako NOP-y i pola się nie rozjeżdżają
+    let mut code = vec![];
+    for prefix in [None, Some(0x10u8), Some(0x11)] {
+        for op in 0..=255u8 {
+            if prefix.is_none() && (op == 0x10 || op == 0x11) {
+                continue;
+            }
+            let mut slot = vec![0x12u8; 8];
+            match prefix {
+                Some(p) => {
+                    slot[0] = p;
+                    slot[1] = op;
+                }
+                None => slot[0] = op,
+            }
+            code.extend(slot);
+        }
+    }
+    // wszystkie bajty trybu indeksowego dla LDA ,  potem dwa bajty $12
+    for pb in 0..=255u8 {
+        code.extend([0xA6, pb, 0x12, 0x12, 0x12, 0x12]);
+    }
+    let base = 0x2000u16;
+    assert!(code.len() < 0x6000);
+
+    let mut ram = vec![0u8; 512 * 1024];
+    let n_instr = 0x4000;
+    let input = format!("U {base:04X} {n_instr:X}\nQ\n");
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(&input), NullDisk, CLOCK);
+    for (i, b) in code.iter().enumerate() {
+        let p = m.sys.phys(base + i as u16);
+        m.sys.ram()[p] = *b;
+    }
+    assert_eq!(m.run(2_000_000_000), StopReason::Exit(0));
+    let out = m.sys.terminal.host.output_text();
+
+    let (mut checked, mut unknown) = (0, 0);
+    let mut mnemonics = std::collections::BTreeSet::new();
+    for line in out.lines().filter(|l| l.len() > 24 && l.as_bytes()[4] == b' ' && !l.starts_with('>')) {
+        let addr = u16::from_str_radix(&line[..4], 16).unwrap();
+        if (addr as usize) >= base as usize + code.len() {
+            break;
+        }
+        let bytes: Vec<u8> = line[6..22].split_whitespace().map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+        let text = line[24..].trim();
+        assert_eq!(&code[(addr - base) as usize..][..bytes.len()], &bytes[..], "{line}");
+        let mn = text.split_whitespace().next().unwrap();
+        if mn == "???" {
+            unknown += 1;
+            continue;
+        }
+        // niekanoniczne bajty trybu indeksowego (nieudokumentowane) nie mają zapisu w assemblerze
+        if line.contains("???") {
+            continue;
+        }
+        let src = format!(" ORG ${addr:04X}\n {text}\n");
+        let a = maszyna_asm::assemble(&src).unwrap_or_else(|e| panic!("{line}\n{e:?}"));
+        let (lo, hi) = a.range().unwrap();
+        let again = a.image(lo, hi, 0);
+        if again != bytes {
+            // wyjątki: równoważne, ale niekanoniczne bajty trybu indeksowego, których assembler
+            // nie wytworzy: ,PCR i [adres] z dowolnymi bitami rejestru (np. $AC zamiast $8C)
+            // oraz przesunięcie 5-bitowe równe 0 (np. $00 = "0,X"), które assembler zapisze krócej jako ",X"
+            let pb_noncanonical = bytes.len() >= 2
+                && bytes[0] == 0xA6
+                && ((bytes[1] & 0x80 != 0 && matches!(bytes[1] & 0x0F, 0xC | 0xD | 0xF) && bytes[1] & 0x60 != 0)
+                    || bytes[1] & 0x9F == 0x00);
+            assert!(pb_noncanonical, "{line}\n  złożone z powrotem: {again:02X?}");
+        }
+        mnemonics.insert(mn.to_string());
+        checked += 1;
+    }
+    // 221 + 38 + 9 kodów + 256 bajtów trybu indeksowego, plus NOP-y wypełnienia
+    assert!(checked > 1500, "sprawdzono {checked}");
+    assert_eq!(mnemonics.len(), 132, "{mnemonics:?}"); // wszystkie mnemoniki poza "???"
+    // nieznane kody: 256-221-2 na stronie 0, 256-38 i 256-9 na stronach 2 i 3, i 1 x pola
+    assert!(unknown > 400, "nieznanych: {unknown}");
+
+    // kilka linii wzorcowych
+    for want in [
+        "LDA   [$1212]", "LDA   ,X++", "LDA   [,--S]", "LDA   D,U", "LDA   -$0E,X", ",PCR",
+        "PSHS  A,X", "PULU  A,X", "TFR   X,Y", "ANDCC #$12", "LBRA  $", "CMPS  #$1212", "SWI3",
+    ] {
+        assert!(out.contains(want), "brak: {want}");
+    }
+}

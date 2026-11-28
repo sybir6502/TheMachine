@@ -4,6 +4,7 @@
 ;
 ;  Polecenia (liczby szesnastkowo):
 ;    D [adr [ile]]     zrzut pamieci
+;    U [adr [ile]]     deasembler: ile rozkazow od adresu
 ;    E adr bb bb ...   wpisanie bajtow
 ;    F adr ile bb      wypelnienie pamieci
 ;    G adr             uruchomienie (JSR; RTS wraca do monitora)
@@ -52,6 +53,16 @@ CNT     EQU $0116
 LBA     EQU $0118
 ADDR    EQU $011A
 VAL     EQU $011C
+LASTU   EQU $0120       ; deasembler: nastepny adres
+DAST    EQU $0122       ;  poczatek biezacego rozkazu
+OPBP    EQU $0124       ;  wskaznik w OPBUF
+DAPG    EQU $0126       ;  strona kodu: 0, 2 ($10) lub 3 ($11)
+DAOP    EQU $0127       ;  kod rozkazu
+DAMN    EQU $0128       ;  numer mnemonika
+DAPB    EQU $0129       ;  bajt trybu indeksowego / lista rejestrow
+DACNT   EQU $012A
+DAFLG   EQU $012B
+OPBUF   EQU $0130       ;  tekst argumentu (32 bajty)
 LINEBUF EQU $0200
 SECBUF  EQU $0300
 STACK   EQU $0800
@@ -98,6 +109,7 @@ RESET   LDS #STACK
         STX SWIV
         LDX #USERORG
         STX LASTAD
+        STX LASTU
         LDX #BANNER
         JSR PUTS
         JSR INFO
@@ -134,6 +146,8 @@ USERORG EQU $1000
 
 CMDTAB  FCB 'D'
         FDB CMD_D
+        FCB 'U'
+        FDB CMD_U
         FCB 'E'
         FDB CMD_E
         FCB 'F'
@@ -644,6 +658,8 @@ SMSG    FCC " S="
         FCB 0
 HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
         FCB 13,10
+        FCC "U [adr [ile]]   deasembler (ile rozkazow)"
+        FCB 13,10
         FCC "E adr bb ..     wpisz bajty"
         FCB 13,10
         FCC "F adr ile bb    wypelnij"
@@ -662,6 +678,563 @@ HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
         FCB 13,10
         FCC "Q               wyjscie z emulatora"
         FCB 13,10,0
+; =====================================================================
+;  U [adr [ile]] - deasembler: ile rozkazow (domyslnie $10) od adresu.
+;  Bez adresu - dalej od miejsca, gdzie skonczylo poprzednie U.
+;  Format: adres, bajty, mnemonik, argument (skladnia assemblera Maszyny).
+; =====================================================================
+CMD_U   JSR GETHEX
+        BCS CU0
+        STD LASTU
+CU0     JSR GETHEX
+        BCC CU1
+        LDD #$10
+CU1     STD CNT
+        LDX LASTU
+CU2     PSHS X
+        JSR DIS1        ; X -> nastepny rozkaz, OPBUF = argument
+        STX LASTU
+        PULS Y          ; Y = poczatek rozkazu
+        TFR Y,D
+        JSR PUTHEX4
+        LDA #' '
+        JSR PUTC
+        JSR PUTC
+        LDB #6          ; bajty rozkazu (maks. 5), pole szerokosci 16
+CU3     CMPY LASTU
+        BHS CU4
+        LDA ,Y+
+        JSR PUTHEX
+        LDA #' '
+        JSR PUTC
+        DECB
+        BRA CU3
+CU4     LDA #' '        ; dopelnienie pola bajtow
+        JSR PUTC
+        JSR PUTC
+        JSR PUTC
+        DECB
+        BNE CU4
+        LDB DAMN        ; mnemonik, dopelniony do 6 znakow
+        JSR PUTMN
+CU5     LDA #' '
+        JSR PUTC
+        INCB
+        CMPB #6
+        BLO CU5
+        LDX #OPBUF
+        JSR PUTS
+        JSR CRLF
+        LDX LASTU
+        LDD CNT
+        SUBD #1
+        STD CNT
+        BNE CU2
+        RTS
+
+; PUTMN: wypisuje mnemonik nr B; zwraca B = liczba znakow
+PUTMN   LDX #DANAMES
+PM1     TSTB            ; pomin B nazw
+        BEQ PM3
+PM2     LDA ,X+
+        BPL PM2
+        DECB
+        BRA PM1
+PM3     LDA ,X+
+        PSHS A
+        ANDA #$7F
+        JSR PUTC
+        INCB
+        PULS A
+        TSTA
+        BPL PM3
+        RTS
+
+; DIS1: rozklada rozkaz pod X. Wynik: DAMN = numer mnemonika,
+;  OPBUF = argument (tekst zakonczony 0), X = adres nastepnego rozkazu.
+DIS1    STX DAST
+        LDU #OPBUF
+        STU OPBP
+        CLR ,U
+        CLR DAPG
+        LDA ,X+
+        CMPA #$10
+        BNE DI1
+        LDB #2
+        BRA DI2
+DI1     CMPA #$11
+        BNE DI3
+        LDB #3
+DI2     STB DAPG
+        LDA ,X+
+DI3     STA DAOP
+        LDB DAPG
+        BNE DIPG
+        LDU #DAOPS0     ; strona 0: tablica 256 bajtow
+        TFR A,B
+        CLRA
+        LEAU D,U
+        LDB ,U
+        BRA DI5
+DIPG    LDU #DAOPS2
+        CMPB #2
+        BEQ DI4
+        LDU #DAOPS3
+DI4     LDB ,U          ; szukaj (kod, mnemonik)
+        BEQ DI5         ; koniec listy: nieznany
+        CMPB DAOP
+        BEQ DI4A
+        LEAU 2,U
+        BRA DI4
+DI4A    LDB 1,U
+DI5     STB DAMN
+        BNE DIMODE
+        LDX DAST        ; nieznany kod: jeden bajt
+        LEAX 1,X
+        RTS
+
+; tryb adresowania wg kodu (DAOP) i strony (DAPG)
+DIMODE  LDA DAOP
+        TST DAPG
+        BEQ DM0
+        CMPA #$3F       ; strony 2 i 3
+        LBEQ DMINH
+        CMPA #$30
+        LBLO DMR16       ; LBcc
+        BRA DMCOL16
+DM0     CMPA #$10
+        BLO DMDIR
+        CMPA #$16
+        LBEQ DMR16
+        CMPA #$17
+        LBEQ DMR16
+        CMPA #$1A
+        BEQ DMIM8
+        CMPA #$1C
+        BEQ DMIM8
+        CMPA #$3C
+        BEQ DMIM8
+        CMPA #$1E
+        LBEQ DMPAIR
+        CMPA #$1F
+        LBEQ DMPAIR
+        CMPA #$8D
+        BEQ DMR8
+        CMPA #$20
+        BLO DMINH
+        CMPA #$30
+        BLO DMR8
+        CMPA #$34
+        BLO DMIDX
+        CMPA #$36
+        LBLO DMLSTS
+        CMPA #$38
+        LBLO DMLSTU
+        CMPA #$60
+        BLO DMINH
+        CMPA #$70
+        BLO DMIDX
+        CMPA #$80
+        BLO DMEXT
+        ANDA #$0F       ; $80-$FF: kolumna 0 = natychmiastowy 8 lub 16 bit
+        CMPA #$03
+        BEQ DMCOL16
+        CMPA #$0C
+        BEQ DMCOL16
+        CMPA #$0E
+        BEQ DMCOL16
+        LDA DAOP        ; 8-bitowy natychmiastowy
+        BSR DMCOL
+        BNE DMRET
+DMIM8   LDA #'#'
+        JSR OPCH
+        LDA ,X+
+        JMP OPHEX2
+DMCOL16 LDA DAOP
+        BSR DMCOL
+        BNE DMRET
+        LDA #'#'
+        JSR OPCH
+        LDD ,X++
+        JMP OPHEX4
+DMINH   RTS
+DMDIR   LDA #'<'
+        JSR OPCH
+        LDA ,X+
+        JMP OPHEX2
+DMEXT   LDD ,X++        ; adres $00xx: ">" (inaczej assembler wybralby tryb bezposredni)
+        TSTA
+        BNE DME1
+        JSR OPGT
+DME1    JMP OPHEX4
+DMR8    LDB ,X+
+        SEX
+        BRA DMR
+DMR16   LDD ,X++
+DMR     PSHS X
+        ADDD ,S++       ; cel = adres po rozkazie + przesuniecie
+        JMP OPHEX4
+DMIDX   JMP DIIDX
+DMPAIR  JMP DIPAIR
+; DMCOL: kolumna kodu $80-$FF (b5-4) inna niz 0 -> obsluguje bezp./ind./rozsz.,
+;  wraca z Z=0 (wynik gotowy); kolumna 0 -> Z=1 (tryb natychmiastowy)
+DMCOL   ANDA #$30
+        BEQ DMC0
+        LEAS 2,S        ; bez powrotu do wywolujacego: od razu z DIS1
+        CMPA #$10
+        BEQ DMDIR
+        CMPA #$20
+        BEQ DMIDX
+        BRA DMEXT
+DMC0    RTS
+DMRET   RTS
+
+; ---- tryb indeksowy ----
+DIIDX   LDB ,X+         ; bajt trybu
+        STB DAPB
+        BITB #$80
+        BNE DX1
+        ANDB #$1F       ; przesuniecie 5-bitowe ze znakiem
+        BITB #$10
+        BEQ DX0
+        ORB #$E0
+DX0     TFR B,A
+        JSR OPSHEX
+        LBRA DXREG
+DX1     BITB #$10
+        BEQ DX2
+        LDA #'['
+        JSR OPCH
+DX2     LDB DAPB
+        ANDB #$0F
+        ASLB
+        LDU #DXTAB
+        JMP [B,U]
+DXTAB   FDB DXINC1,DXINC2,DXDEC1,DXDEC2,DXZERO,DXB,DXA,DXBAD
+        FDB DXN8,DXN16,DXBAD,DXD,DXP8,DXP16,DXBAD,DXEXTI
+DXINC1  JSR DXINDCK     ; [,R+] nie istnieje
+        JSR DXCOMMA
+        JSR DXRCH
+        LDA #'+'
+        LBRA DXEND1
+DXINC2  JSR DXCOMMA
+        JSR DXRCH
+        LDA #'+'
+        JSR OPCH
+        LBRA DXEND1
+DXDEC1  JSR DXINDCK     ; [,-R] nie istnieje
+        JSR DXCOMMA
+        LDA #'-'
+        JSR OPCH
+        LBRA DXREGE
+DXDEC2  JSR DXCOMMA
+        LDA #'-'
+        JSR OPCH
+        JSR OPCH
+        LBRA DXREGE
+DXZERO  BRA DXREG
+DXB     LDA #'B'
+        BRA DXACC
+DXA     LDA #'A'
+        BRA DXACC
+DXD     LDA #'D'
+DXACC   JSR OPCH
+        BRA DXREG
+DXN8    LDA ,X+         ; 8 bitow; gdy miesci sie w 5 bitach - wymuszenie "<"
+        CMPA #-16
+        BLT DXN8A
+        CMPA #15
+        BGT DXN8A
+        PSHS A
+        LDA #'<'
+        JSR OPCH
+        PULS A
+DXN8A   JSR OPSHEX
+        BRA DXREG
+DXN16   LDD ,X++        ; 16 bitow; gdy miesci sie w 8 - wymuszenie ">"
+        JSR FITS8
+        BNE DXN16A
+        JSR OPGT
+DXN16A  JSR OPHEX4
+        BRA DXREG
+DXP8    LDB ,X+
+        SEX
+        BRA DXP
+DXP16   LDD ,X++
+        BSR FITS8
+        BNE DXP
+        JSR OPGT
+DXP     PSHS X          ; cel = adres po rozkazie + przesuniecie
+        ADDD ,S++
+        JSR OPHEX4
+        LDU #SPCR
+        JSR OPSTR
+        BRA DXEND
+DXEXTI  LDD ,X++
+        LDB DAPB        ; bez nawiasow ($8F...) - nieudokumentowane
+        BITB #$10
+        BEQ DXBAD
+        LDD -2,X
+        JSR OPHEX4
+        BRA DXEND
+DXBAD   LDU #SQQQ
+        BSR OPSTR
+        BRA DXEND
+DXREG   BSR DXCOMMA
+DXREGE  BSR DXRCH
+        BRA DXEND
+DXEND1  JSR OPCH
+DXEND   LDB DAPB
+        BPL DXE9
+        BITB #$10
+        BEQ DXE9
+        LDA #']'
+        JSR OPCH
+DXE9    RTS
+DXCOMMA LDA #','
+        JMP OPCH
+; DXINDCK: tryb nie moze byc posredni - jesli jest, wypisz ??? i zakoncz
+DXINDCK LDB DAPB
+        BITB #$10
+        BEQ DXI9
+        LEAS 2,S
+        JMP DXBAD
+DXI9    RTS
+; DXRCH: litera rejestru indeksowego z bajtu trybu
+DXRCH   LDB DAPB
+        LSRB
+        LSRB
+        LSRB
+        LSRB
+        LSRB
+        ANDB #3
+        LDU #SXYUS
+        LDA B,U
+        JMP OPCH
+
+; FITS8: Z=1, gdy D (ze znakiem) miesci sie w -128..127. Zachowuje D.
+FITS8   PSHS D
+        TSTA
+        BEQ FT1
+        CMPA #$FF
+        BNE FT9         ; Z=0
+        TSTB            ; $FFxx: miesci sie, gdy b7 B = 1
+        BMI FTY
+        BRA FTN
+FT1     TSTB            ; $00xx: miesci sie, gdy b7 B = 0
+        BPL FTY
+FTN     ANDCC #$FB
+        BRA FT9
+FTY     ORCC #$04
+FT9     PULS D,PC
+
+; OPGT: znak ">" (wymuszenie dluzszej formy)
+OPGT    PSHS A
+        LDA #'>'
+        JSR OPCH
+        PULS A,PC
+
+; OPSTR: napis U (zakonczony 0) do argumentu
+OPSTR   LDA ,U+
+        BEQ OPS9
+        JSR OPCH
+        BRA OPSTR
+OPS9    RTS
+
+; ---- PSHS/PULS/PSHU/PULU: lista rejestrow ----
+DMLSTS  LDU #SREGS
+        BRA DML
+DMLSTU  LDU #SREGU
+DML     LDB ,X+
+        STB DAPB
+        LDA #8
+        STA DACNT
+        CLR DAFLG
+DML1    LSR DAPB
+        BCC DML3
+        TST DAFLG
+        BEQ DML2
+        LDA #','
+        JSR OPCH
+DML2    INC DAFLG
+        PSHS U
+        BSR OPSTR
+        PULS U
+DML3    LDA ,U+         ; nastepna nazwa
+        BNE DML3
+        DEC DACNT
+        BNE DML1
+        RTS
+
+; ---- TFR/EXG: para rejestrow ----
+DIPAIR  LDB ,X+
+        PSHS B
+        LSRB
+        LSRB
+        LSRB
+        LSRB
+        BSR DPREG
+        LDA #','
+        JSR OPCH
+        PULS B
+        ANDB #$0F
+DPREG   LDU #SPAIR      ; nazwy po 2 znaki (spacja = brak drugiej litery)
+        ASLB
+        LDA B,U
+        JSR OPCH
+        INCB
+        LDA B,U
+        CMPA #' '
+        BEQ DPR9
+        JMP OPCH
+DPR9    RTS
+
+; ---- zapis do bufora argumentu ----
+OPCH    PSHS U
+        LDU OPBP
+        STA ,U+
+        CLR ,U
+        STU OPBP
+        PULS U,PC
+OPHEX4  PSHS D          ; D jako $xxxx
+        LDA #'$'
+        BSR OPCH
+        LDA ,S
+        BSR OPBYTE
+        LDA 1,S
+        BSR OPBYTE
+        PULS D,PC
+OPHEX2  PSHS A          ; A jako $xx
+        LDA #'$'
+        BSR OPCH
+        PULS A
+OPBYTE  PSHS A
+        LSRA
+        LSRA
+        LSRA
+        LSRA
+        BSR OPNIB
+        PULS A
+OPNIB   ANDA #$0F
+        ADDA #'0'
+        CMPA #'9'
+        BLS OPCH
+        ADDA #7
+        BRA OPCH
+; OPSHEX: A jako liczba ze znakiem ($xx lub -$xx)
+OPSHEX  TSTA
+        BPL OPHEX2
+        PSHS A
+        LDA #'-'
+        BSR OPCH
+        PULS A
+        NEGA
+        BRA OPHEX2
+
+SXYUS   FCC "XYUS"
+SPCR    FCC ",PCR"
+        FCB 0
+SQQQ    FCC "???"
+        FCB 0
+SREGS   FCC "CC"
+        FCB 0
+        FCC "A"
+        FCB 0
+        FCC "B"
+        FCB 0
+        FCC "DP"
+        FCB 0
+        FCC "X"
+        FCB 0
+        FCC "Y"
+        FCB 0
+        FCC "U"
+        FCB 0
+        FCC "PC"
+        FCB 0
+SREGU   FCC "CC"
+        FCB 0
+        FCC "A"
+        FCB 0
+        FCC "B"
+        FCB 0
+        FCC "DP"
+        FCB 0
+        FCC "X"
+        FCB 0
+        FCC "Y"
+        FCB 0
+        FCC "S"
+        FCB 0
+        FCC "PC"
+        FCB 0
+SPAIR   FCC "D X Y U S PC? ? A B CCDP? ? ? ? "
+
+; ---- tablice deasemblera (wygenerowane skryptem; 0 = nieznany kod) ----
+; DAOPS0: numer mnemonika dla kodow strony 0 ($00-$FF)
+DAOPS0  FCB 1,0,0,2,3,0,4,5,6,7,8,0,9,10,11,12  ; $00
+        FCB 0,0,13,14,0,0,15,16,0,17,18,0,19,20,21,22  ; $10
+        FCB 23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38  ; $20
+        FCB 39,40,41,42,43,44,45,46,0,47,48,49,50,51,0,52  ; $30
+        FCB 53,0,0,54,55,0,56,57,58,59,60,0,61,62,0,63  ; $40
+        FCB 64,0,0,65,66,0,67,68,69,70,71,0,72,73,0,74  ; $50
+        FCB 1,0,0,2,3,0,4,5,6,7,8,0,9,10,11,12  ; $60
+        FCB 1,0,0,2,3,0,4,5,6,7,8,0,9,10,11,12  ; $70
+        FCB 75,76,77,78,79,80,81,0,82,83,84,85,86,87,88,0  ; $80
+        FCB 75,76,77,78,79,80,81,89,82,83,84,85,86,90,88,91  ; $90
+        FCB 75,76,77,78,79,80,81,89,82,83,84,85,86,90,88,91  ; $A0
+        FCB 75,76,77,78,79,80,81,89,82,83,84,85,86,90,88,91  ; $B0
+        FCB 92,93,94,95,96,97,98,0,99,100,101,102,103,0,104,0  ; $C0
+        FCB 92,93,94,95,96,97,98,105,99,100,101,102,103,106,104,107  ; $D0
+        FCB 92,93,94,95,96,97,98,105,99,100,101,102,103,106,104,107  ; $E0
+        FCB 92,93,94,95,96,97,98,105,99,100,101,102,103,106,104,107  ; $F0
+; DAOPS2: pary (kod, numer mnemonika) strony 2 (prefiks $11), koniec 0
+DAOPS2  FCB $21,108,$22,109,$23,110,$24,111,$25,112,$26,113,$27,114,$28,115
+        FCB $29,116,$2A,117,$2B,118,$2C,119,$2D,120,$2E,121,$2F,122,$3F,123
+        FCB $83,124,$8C,125,$8E,126,$93,124,$9C,125,$9E,126,$9F,127,$A3,124
+        FCB $AC,125,$AE,126,$AF,127,$B3,124,$BC,125,$BE,126,$BF,127,$CE,128
+        FCB $DE,128,$DF,129,$EE,128,$EF,129,$FE,128,$FF,129
+        FCB 0
+; DAOPS3: pary (kod, numer mnemonika) strony 3 (prefiks $12), koniec 0
+DAOPS3  FCB $3F,130,$83,131,$8C,132,$93,131,$9C,132,$A3,131,$AC,132,$B3,131
+        FCB $BC,132
+        FCB 0
+; DANAMES: mnemoniki; ostatnia litera ma ustawiony bit 7
+DANAMES FCB '?','?','?'+$80,'N','E','G'+$80,'C','O','M'+$80,'L','S','R'+$80
+        FCB 'R','O','R'+$80,'A','S','R'+$80,'A','S','L'+$80,'R','O','L'+$80
+        FCB 'D','E','C'+$80,'I','N','C'+$80,'T','S','T'+$80,'J','M','P'+$80
+        FCB 'C','L','R'+$80,'N','O','P'+$80,'S','Y','N','C'+$80,'L','B','R','A'+$80
+        FCB 'L','B','S','R'+$80,'D','A','A'+$80,'O','R','C','C'+$80,'A','N','D','C','C'+$80
+        FCB 'S','E','X'+$80,'E','X','G'+$80,'T','F','R'+$80,'B','R','A'+$80
+        FCB 'B','R','N'+$80,'B','H','I'+$80,'B','L','S'+$80,'B','C','C'+$80
+        FCB 'B','C','S'+$80,'B','N','E'+$80,'B','E','Q'+$80,'B','V','C'+$80
+        FCB 'B','V','S'+$80,'B','P','L'+$80,'B','M','I'+$80,'B','G','E'+$80
+        FCB 'B','L','T'+$80,'B','G','T'+$80,'B','L','E'+$80,'L','E','A','X'+$80
+        FCB 'L','E','A','Y'+$80,'L','E','A','S'+$80,'L','E','A','U'+$80,'P','S','H','S'+$80
+        FCB 'P','U','L','S'+$80,'P','S','H','U'+$80,'P','U','L','U'+$80,'R','T','S'+$80
+        FCB 'A','B','X'+$80,'R','T','I'+$80,'C','W','A','I'+$80,'M','U','L'+$80
+        FCB 'S','W','I'+$80,'N','E','G','A'+$80,'C','O','M','A'+$80,'L','S','R','A'+$80
+        FCB 'R','O','R','A'+$80,'A','S','R','A'+$80,'A','S','L','A'+$80,'R','O','L','A'+$80
+        FCB 'D','E','C','A'+$80,'I','N','C','A'+$80,'T','S','T','A'+$80,'C','L','R','A'+$80
+        FCB 'N','E','G','B'+$80,'C','O','M','B'+$80,'L','S','R','B'+$80,'R','O','R','B'+$80
+        FCB 'A','S','R','B'+$80,'A','S','L','B'+$80,'R','O','L','B'+$80,'D','E','C','B'+$80
+        FCB 'I','N','C','B'+$80,'T','S','T','B'+$80,'C','L','R','B'+$80,'S','U','B','A'+$80
+        FCB 'C','M','P','A'+$80,'S','B','C','A'+$80,'S','U','B','D'+$80,'A','N','D','A'+$80
+        FCB 'B','I','T','A'+$80,'L','D','A'+$80,'E','O','R','A'+$80,'A','D','C','A'+$80
+        FCB 'O','R','A'+$80,'A','D','D','A'+$80,'C','M','P','X'+$80,'B','S','R'+$80
+        FCB 'L','D','X'+$80,'S','T','A'+$80,'J','S','R'+$80,'S','T','X'+$80
+        FCB 'S','U','B','B'+$80,'C','M','P','B'+$80,'S','B','C','B'+$80,'A','D','D','D'+$80
+        FCB 'A','N','D','B'+$80,'B','I','T','B'+$80,'L','D','B'+$80,'E','O','R','B'+$80
+        FCB 'A','D','C','B'+$80,'O','R','B'+$80,'A','D','D','B'+$80,'L','D','D'+$80
+        FCB 'L','D','U'+$80,'S','T','B'+$80,'S','T','D'+$80,'S','T','U'+$80
+        FCB 'L','B','R','N'+$80,'L','B','H','I'+$80,'L','B','L','S'+$80,'L','B','C','C'+$80
+        FCB 'L','B','C','S'+$80,'L','B','N','E'+$80,'L','B','E','Q'+$80,'L','B','V','C'+$80
+        FCB 'L','B','V','S'+$80,'L','B','P','L'+$80,'L','B','M','I'+$80,'L','B','G','E'+$80
+        FCB 'L','B','L','T'+$80,'L','B','G','T'+$80,'L','B','L','E'+$80,'S','W','I','2'+$80
+        FCB 'C','M','P','D'+$80,'C','M','P','Y'+$80,'L','D','Y'+$80,'S','T','Y'+$80
+        FCB 'L','D','S'+$80,'S','T','S'+$80,'S','W','I','3'+$80,'C','M','P','U'+$80
+        FCB 'C','M','P','S'+$80
+
 ROMEND  EQU *
 
 ; =====================================================================

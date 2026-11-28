@@ -186,6 +186,13 @@ Układ RAM w stronie 0 (okno 0 nie powinno być przełączane, bo jest tam stos)
 | `$0500-$07FF` | stos systemowy (szczyt `$0800`) |
 | `$0800-…` | programy (zalecany adres `$1000`) |
 
+Polecenie `U adres [ile]` to deasembler: tłumaczy bajty od podanego adresu na rozkazy 6809
+(wszystkie strony kodów i tryby adresowania; skoki z adresem docelowym). Wynik jest
+w składni assemblera Maszyny. Gdzie assembler wybrałby krótszą formę, deasembler
+dodaje wymuszenie `<`/`>`, więc tekst składa się w te same bajty. Nieznane kody
+i nieudokumentowane tryby indeksowe są oznaczane `???`. Program nie odróżnia kodu
+od danych: o tym decyduje adres podany przez użytkownika.
+
 Wektory w ROM wykonują `JMP [wektor_w_RAM]`, więc program podmienia obsługę przerwania,
 wpisując adres pod np. `$0106` (IRQ), jak w `sw/timer.asm`. Domyślnie SWI wypisuje rejestry
 i wraca do monitora, co służy jako punkt przerwania.

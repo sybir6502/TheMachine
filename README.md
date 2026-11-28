@@ -17,7 +17,7 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
   w 16 kolorach; obraz w stronie RAM, na PC w osobnym oknie (`--video`)
 * **Dźwięk** zgodny z AY-3-8912: 3 kanały, szum, obwiednia; na PC przez systemowy
   odtwarzacz (`--sound`) lub do pliku WAV (`--wav`)
-* **Monitor w ROM** (4 KB): zrzut i edycja pamięci, MMU, odczyt i zapis sektorów,
+* **Monitor w ROM** (4 KB): zrzut i edycja pamięci, deasembler 6809, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
@@ -114,6 +114,16 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 
 `Ctrl+]` kończy emulator w dowolnym momencie. Polecenie `H` wyświetla pomoc monitora.
 
+Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu wyświetla dalszy ciąg:
+
+```text
+> U 1618 4
+1618  34 16             PSHS  A,B,X
+161A  34 02             PSHS  A
+161C  86 50             LDA   #$50
+161E  3D                MUL
+```
+
 ### Polecenia `maszyna`
 
 | polecenie | opis |
@@ -165,11 +175,12 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-40 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+41 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
-dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem).
+dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deasembler monitora
+(każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 
