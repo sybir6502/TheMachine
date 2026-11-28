@@ -18,3 +18,9 @@ RAMPGS  EQU $FF03
 MMU     EQU $FF08       ; MMU+0..3 = strona dla okien $0000/$4000/$8000/$C000
 TIMER   EQU $FF30
 TICKS   EQU $FF31
+DCMD    EQU $FF20       ; dysk: rozkaz / status
+DLBA    EQU $FF21       ; dysk: LBA (3 bajty)
+DDMA    EQU $FF25       ; dysk: adres DMA (2 bajty)
+DSIZE   EQU $FF27       ; dysk: pojemnosc wybranego napedu (3 bajty)
+DSEL    EQU $FF2A       ; dysk: wybor napedu 0-3
+DERR    EQU $FF2B       ; dysk: kod bledu ostatniej operacji

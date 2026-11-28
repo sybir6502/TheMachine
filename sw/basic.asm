@@ -1,21 +1,29 @@
 ; =====================================================================
-;  MASZYNA BASIC v0.1 - interpreter BASIC-a (liczby calkowite 16 bit)
+;  MASZYNA BASIC v0.2 - interpreter BASIC-a (liczby calkowite 16 bit)
 ; =====================================================================
 ;
-;  Polecenia i instrukcje:
+;  Instrukcje:
 ;    PRINT (lub ?)  LET  IF..THEN  GOTO  GOSUB  RETURN  FOR..TO..STEP  NEXT
-;    INPUT  REM  END/STOP  POKE  BANK  CLS
-; LIST [n | n, | n,m]  RUN  NEW  SAVE n  LOAD n  BYE
-;  Funkcje: RND(n) ABS(n) PEEK(adr) USR(adr)
-;  Operatory: + - * / MOD  = <> < > <= >=  AND OR  ( )
-;  Zmienne: A-Z (16 bit ze znakiem), liczby dziesietne lub $hex.
+;    INPUT  DIM  REM  END/STOP  POKE  BANK  CLS
+;  Polecenia:
+;    LIST [n | n, | n,m]  RUN  NEW  SAVE n  LOAD n  BYE
+;  Dyski:
+;    DISKS  DRIVES  DRIVE d  MOUNT n$,d  UNMOUNT d  MKDISK n$,kb[,e$]
+;    RMDISK n$  LABEL d,e$
+;  Funkcje liczbowe: RND ABS PEEK USR FRE LEN ASC VAL
+;  Funkcje tekstowe: CHR$ STR$ LEFT$ RIGHT$ MID$
+;  Operatory: + - * / MOD  = <> < > <= >=  AND OR  ( );  teksty: +  = <> < >
+;  Zmienne: A-Z (liczby 16 bit), A$-Z$ (teksty do 80 znakow),
+;           tablice A()-Z() i A$()-Z$() (DIM; bez DIM - indeksy 0..10).
 ;
 ;  Pamiec:
 ;    $1000-...      interpreter i jego dane
-;    PROGST-$7FFF   tekst programu BASIC
+;    PROGST-...     tekst programu BASIC, za nim tablice (sterta)
+;    ...-$7FFF      koniec obszaru programu i tablic
 ;    $8000-$BFFF    okno 2 - wolne, do przelaczania bankow (BANK n, PEEK/POKE)
 ;    $0500-$07FF    stos procesora (jak w monitorze)
-;  Dysk: SAVE/LOAD n (n = 0..9) uzywa sektorow 128+64*n .. 191+64*n.
+;  Dysk: SAVE/LOAD n (n = 0..9) uzywa sektorow 128+64*n .. 191+64*n
+;  w napedzie wybranym przez DRIVE.
 ; =====================================================================
         INCLUDE "rom.inc"
 
@@ -26,6 +34,9 @@ SAVEMAG EQU $4250       ; "BP" - sygnatura zapisanego programu
 MAXSAVE EQU 63*512      ; maks. rozmiar zapisywanego programu
 SLOTLEN EQU 64          ; sektorow na jeden program
 SLOTLB0 EQU 128         ; pierwszy sektor slotu 0
+SMAX    EQU 80          ; maks. dlugosc zmiennej tekstowej
+SSIZE   EQU SMAX+1      ; bajt dlugosci + znaki
+STKSIZE EQU 600         ; stos tekstow tymczasowych
 
         ORG $1000
 
@@ -38,6 +49,8 @@ COLD    LDS #STACKT
         LDD #12345
         STD SEED
         CLR KCNT
+        CLR TOSTR
+        CLR CURDRV
         JSR DONEW
         JSR SHOWFREE
 READY   LDS #STACKT
@@ -63,7 +76,9 @@ GETL    LDS #STACKT
 ; =====================================================================
 ;  Wykonywanie instrukcji. Y = wskaznik tekstu.
 ; =====================================================================
-EXEC    JSR SKIPSP
+EXEC    LDX #STRSTK     ; teksty tymczasowe zyja tylko w obrebie instrukcji
+        STX STRSP
+        JSR SKIPSP
         TSTA
         BEQ NEXTLN
         CMPA #':'
@@ -120,7 +135,7 @@ EDITLN  JSR GETNUM
         JSR DELLINE     ; usun istniejaca linie
 ED1     LDY LTEXT
         TST ,Y
-        LBEQ GETL       ; sam numer = usuniecie
+        BEQ EDDONE      ; sam numer = usuniecie
         PSHS X          ; miejsce wstawienia
         LDX LTEXT
         LDD #3          ; numer (2) + koniec (1)
@@ -140,6 +155,7 @@ ED3     STD LLEN
 ED4     LDA ,Y+
         STA ,X+
         BNE ED4
+EDDONE  JSR CLRVARS     ; tablice leza za programem - zmiana programu je kasuje
         JMP GETL
 
 ; DELLINE: usuwa linie spod X (X bez zmian)
@@ -195,17 +211,13 @@ S_PRINT JSR SKIPSP
         BEQ PRNL
         CMPA #':'
         BEQ PRNL
-PRLOOP  JSR SKIPSP
-        CMPA #'"'
-        BNE PR2
-        LEAY 1,Y
-PR1     LDA ,Y
-        BEQ PRSEP
-        LEAY 1,Y
-        CMPA #'"'
-        BEQ PRSEP
-        JSR OUTCH
-        BRA PR1
+PRLOOP  LDX #STRSTK
+        STX STRSP
+        JSR ISSTR
+        BCS PR2
+        JSR SEXPR
+        JSR PRSTR
+        BRA PRSEP
 PR2     JSR EXPR
         JSR PRNUM
 PRSEP   JSR SKIPSP
@@ -226,14 +238,22 @@ PRCHK   JSR SKIPSP
 PRNL    JSR NEWLINE
 PRDONE  JMP NEXTST
 
-S_LET   JSR GETVAR
+S_LET   JSR GETLVAL
         LBCS SYNERR
-        PSHS X
+        PSHS X,B        ; ,S = typ, 1,S = adres
         LDB #'='
         JSR EXPECT
+        TST ,S
+        BNE LETSTR
         JSR EXPR
+        LEAS 1,S
         PULS X
         STD ,X
+        JMP NEXTST
+LETSTR  JSR SEXPR
+        LEAS 1,S
+        PULS U
+        JSR STRSTORE
         JMP NEXTST
 
 S_IF    JSR EXPR
@@ -277,7 +297,7 @@ S_RET   LDU GSP
 
 ; FOR v = start TO limit [STEP krok]
 ; wpis stosu FOR (10 B): zmienna, limit, krok, linia, pozycja w tekscie
-S_FOR   JSR GETVAR
+S_FOR   JSR GETNVAR
         LBCS SYNERR
         PSHS X
         LDB #'='
@@ -324,7 +344,7 @@ FS6     STX ,U
 S_NEXT  LDU FSP
         CMPU #FSTACK
         LBLS ERRNEXT
-        JSR GETVAR
+        JSR GETNVAR
         BCS NX2         ; NEXT bez zmiennej - petla wewnetrzna
 NX1     CMPU #FSTACK
         LBLS ERRNEXT
@@ -370,17 +390,19 @@ IP2     JSR SKIPSP
         CMPA #','
         LBNE SYNERR
 IP3     LEAY 1,Y
-IN1     JSR GETVAR
+IN1     JSR GETLVAL
         LBCS SYNERR
-        PSHS X
+        PSHS X,B        ; ,S = typ, 1,S = adres
 INASK   LDA #'?'
         JSR OUTCH
         LDA #' '
         JSR OUTCH
-        PSHS Y
+        PSHS Y          ; ,S = Y, 2,S = typ, 3,S = adres
         LDX #INBUF
-        LDB #30
+        LDB #SMAX
         JSR GETLN
+        TST 2,S
+        BNE INSTR
         LDY #INBUF
         CLR INNEG
         JSR SKIPSP
@@ -398,9 +420,25 @@ INP     JSR GETNUM
         TST INNEG
         BEQ IN3
         JSR NEGD
-IN3     PULS Y
-        PULS X
+IN3     LDX 3,S
         STD ,X
+        BRA IN5
+INSTR   LDX #INBUF      ; tekst: cala wpisana linia
+        LDU 3,S
+        PSHS U
+        LEAU 1,U
+        CLRB
+INS1    LDA ,X+
+        BEQ INS2
+        CMPB #SMAX
+        BHS INS2
+        STA ,U+
+        INCB
+        BRA INS1
+INS2    PULS U
+        STB ,U
+IN5     PULS Y
+        LEAS 3,S
         JSR SKIPSP
         CMPA #','
         BNE IN4
@@ -484,6 +522,7 @@ S_NEW   JSR DONEW
 
 S_BYE   LDA #2          ; standardowe mapowanie okna 2
         STA SLOT2
+        CLR DSEL        ; monitor uzywa napedu 0
         JMP WARM
 
 ; SAVE n - zapis programu w slocie n na dysku
@@ -541,14 +580,28 @@ LD2     LDD LEND
         JMP READY
 
 ; SLOTLBA: wyrazenie n (0-9) -> SLBA = 128 + 64*n
-SLOTLBA JSR EXPR
+SLOTLBA LDA CURDRV
+        STA DSEL
+        JSR EXPR
         CMPD #9
         LBHI ERRSLOT
         LDA #SLOTLEN
         MUL
         ADDD #SLOTLB0
         STD SLBA
-        RTS
+        LDA DCMD        ; czy w napedzie jest dysk
+        BPL SLE1
+        TST DSIZE       ; dysk >= 8 MB - slot na pewno sie miesci
+        BNE SLOK
+        LDD SLBA
+        ADDD #SLOTLEN
+        CMPD DSIZE+1
+        BHI SLE2
+SLOK    RTS
+SLE1    LDB #7          ; naped pusty
+        JMP DKERRB
+SLE2    LDX #MSLOTF
+        JMP ERROR
 
 ; =====================================================================
 ;  Wyrazenia. Wynik w D.
@@ -577,25 +630,12 @@ EXOR    BSR REL
         LEAS 2,S
         BRA EXLOOP
 
-REL     BSR SUM
+REL     JSR ISSTR
+        LBCC RELSTR
+        BSR SUM
         PSHS D
-        JSR SKIPSP
-        CLRB            ; maska relacji: 1 '<', 2 '=', 4 '>'
-RL1     LDA ,Y
-        CMPA #'<'
-        BNE RL2
-        ORB #1
-        BRA RL4
-RL2     CMPA #'='
-        BNE RL3
-        ORB #2
-        BRA RL4
-RL3     CMPA #'>'
-        BNE RL5
-        ORB #4
-RL4     LEAY 1,Y
-        BRA RL1
-RL5     TSTB
+        JSR GETRELOP
+        TSTB
         BNE RL6
         PULS D,PC       ; brak relacji
 RL6     PSHS B
@@ -687,10 +727,22 @@ FA3     JSR GETNUM
         LDX #FUNTAB
         JSR FINDKW
         BEQ FAFUN
-        JSR GETVAR
+        LDX #SNFTAB
+        JSR FINDKW
+        BEQ FASF
+        JSR GETLVAL
         LBCS SYNERR
+        TSTB
+        LBNE ERRTYPE
         LDD ,X
 FARET   RTS
+FASF    PSHS X          ; funkcja liczbowa z argumentem tekstowym
+        LDB #'('
+        JSR EXPECT
+        JSR SEXPR
+        JSR CLOSEX
+        PULS U
+        JMP ,U          ; X = tekst, wynik w D
 FAFUN   PSHS X
         LDB #'('
         JSR EXPECT
@@ -703,6 +755,20 @@ CLOSEP  PSHS D
         LDB #')'
         JSR EXPECT
         PULS D,PC
+
+CLOSEX  PSHS X
+        LDB #')'
+        JSR EXPECT
+        PULS X,PC
+
+PAREXP  LDB #'('
+        JSR EXPECT
+        JSR EXPR
+        JMP CLOSEP
+
+F_FRE   LDD #MEMTOP
+        SUBD HEAPP
+        RTS
 
 ; ---- funkcje ----
 F_ABS   TSTA
@@ -900,21 +966,759 @@ HD1     ANDA #$DF
 HDBAD   ORCC #1
         RTS
 
-; GETVAR: litera A-Z -> X = adres zmiennej, C=0; inaczej C=1
-GETVAR  JSR SKIPSP
+; =====================================================================
+;  Zmienne i tablice
+; =====================================================================
+; GETLVAL: zmienna lub element tablicy (A, A(i), A$, A$(i)).
+;  Wynik: X = adres, B = typ (0 liczba, 1 tekst), C=0. Brak litery: C=1.
+GETLVAL JSR SKIPSP
         CMPA #'A'
-        BLO GVNO
+        BLO GLNO
         CMPA #'Z'
-        BHI GVNO
+        BHI GLNO
+        LEAY 1,Y
+        SUBA #'A'
+        LDB ,Y
+        CMPB #'$'
+        BEQ GLSTR
+        CMPB #'('
+        BEQ GLNARR
+        ASLA            ; zmienna liczbowa
+        LDX #VARS
+        LEAX A,X
+        CLRB
+        ANDCC #$FE
+        RTS
+GLNARR  LEAY 1,Y
+        ASLA
+        ASLA
+        LDU #NARR
+        LEAU A,U
+        LDB #2
+        JSR ARRELEM
+        CLRB
+        ANDCC #$FE
+        RTS
+GLSTR   LEAY 1,Y
+        LDB ,Y
+        CMPB #'('
+        BEQ GLSARR
+        LDB #SSIZE      ; zmienna tekstowa: SVARS + litera*SSIZE
+        MUL
+        ADDD #SVARS
+        TFR D,X
+        LDB #1
+        ANDCC #$FE
+        RTS
+GLSARR  LEAY 1,Y
+        ASLA
+        ASLA
+        LDU #SARR
+        LEAU A,U
+        LDB #SSIZE
+        JSR ARRELEM
+        LDB #1
+        ANDCC #$FE
+        RTS
+GLNO    ORCC #1
+        RTS
+
+; GETNVAR: jak GETLVAL, ale tylko liczba (inaczej blad typu)
+GETNVAR JSR GETLVAL
+        BCS GNV1
+        TSTB
+        LBNE ERRTYPE
+        ANDCC #$FE
+GNV1    RTS
+
+; ARRELEM: U = opis tablicy, B = rozmiar elementu; Y za '('.
+;  Liczy indeks, sprawdza zakres, w razie potrzeby tworzy tablice 0..10.
+;  Wynik: X = adres elementu.
+ARRELEM PSHS U,B
+        JSR EXPR
+        JSR CLOSEP
+        TFR D,X         ; indeks (PULS B nadpisalby mlodszy bajt)
+        PULS B,U
+        STB ESIZE
+        PSHS X          ; indeks
+        LDX ,U
+        BNE AE1
+        LDD #11         ; tablica bez DIM: indeksy 0..10
+        JSR DIMALLOC
+AE1     PULS D
+        TSTA
+        LBMI ERRIDX
+        CMPD 2,U
+        LBHS ERRIDX
+        STD TMP
+        CLRA
+        LDB ESIZE
+        JSR MUL16       ; przesuniecie = indeks * rozmiar
+        LDX ,U
+        LEAX D,X
+        RTS
+
+; DIMALLOC: U = opis tablicy, D = liczba elementow, ESIZE = rozmiar elementu.
+;  Przydziela i zeruje pamiec na stercie.
+DIMALLOC PSHS D
+        CMPD #16000
+        LBHI ERRMEM
+        LDA ESIZE
+        CMPA #2
+        BEQ DA0
+        LDD ,S
+        CMPD #400
+        LBHI ERRMEM
+DA0     LDD ,S
+        STD TMP
+        CLRA
+        LDB ESIZE
+        JSR MUL16       ; liczba bajtow
+        ADDD HEAPP
+        LBCS ERRMEM
+        CMPD #MEMTOP
+        LBHI ERRMEM
+        LDX HEAPP
+        STX ,U          ; adres tablicy
+        STD HEAPP
+        LDD ,S
+        STD 2,U         ; liczba elementow
+DA1     CMPX HEAPP
+        BHS DA2
+        CLR ,X+
+        BRA DA1
+DA2     PULS D,PC
+
+; DIM A(n) [, B$(m) ...]  - indeksy 0..n
+S_DIM   JSR SKIPSP
+        CMPA #'A'
+        LBLO SYNERR
+        CMPA #'Z'
+        LBHI SYNERR
         LEAY 1,Y
         SUBA #'A'
         ASLA
-        LDX #VARS
-        LEAX A,X
-        ANDCC #$FE
+        ASLA
+        LDU #NARR
+        LDB #2
+        PSHS A
+        LDA ,Y
+        CMPA #'$'
+        BNE DM1
+        LEAY 1,Y
+        LDU #SARR
+        LDB #SSIZE
+DM1     PULS A
+        LEAU A,U
+        PSHS U,B
+        LDB #'('
+        JSR EXPECT
+        JSR EXPR
+        JSR CLOSEP
+        TFR D,X
+        PULS B,U
+        STB ESIZE
+        TFR X,D
+        TSTA
+        LBMI ERRIDX
+        ADDD #1         ; liczba elementow = n+1
+        LDX ,U
+        LBNE ERRREDM
+        JSR DIMALLOC
+        JSR SKIPSP
+        CMPA #','
+        BNE DM9
+        LEAY 1,Y
+        BRA S_DIM
+DM9     JMP NEXTST
+
+; =====================================================================
+;  Teksty
+;  Tekst = bajt dlugosci + znaki. Teksty tymczasowe leza na stosie
+;  STRSTK..STREND (wskaznik STRSP), kasowanym na poczatku kazdej instrukcji.
+;  Kazda procedura zwraca swoj wynik w miejscu, gdzie byl STRSP przy wejsciu.
+; =====================================================================
+
+; ISSTR: C=0, gdy pod Y zaczyna sie wyrazenie tekstowe ("..." lub nazwa z $)
+ISSTR   JSR SKIPSP
+        CMPA #'"'
+        BEQ ISTY
+        CMPA #'A'
+        BLO ISTN
+        CMPA #'Z'
+        BHI ISTN
+        PSHS Y
+IST1    LEAY 1,Y
+        LDA ,Y
+        CMPA #'A'
+        BLO IST2
+        CMPA #'Z'
+        BLS IST1
+IST2    PULS Y
+        CMPA #'$'
+        BEQ ISTY
+ISTN    ORCC #1
         RTS
-GVNO    ORCC #1
+ISTY    ANDCC #$FE
         RTS
+
+; SEXPR: wyrazenie tekstowe  SPRIM { + SPRIM }  ->  X = wynik
+SEXPR   JSR SPRIM
+        PSHS X
+SE1     JSR SKIPSP
+        CMPA #'+'
+        BNE SE9
+        LEAY 1,Y
+        JSR SPRIM       ; drugi tekst lezy zaraz za pierwszym
+        LDU ,S
+        LDB ,U
+        ADDB ,X
+        LBCS ERRSTR
+        STB ,U          ; nowa dlugosc
+        LDB ,X
+        BEQ SE3
+SE2     LDA 1,X         ; usun bajt dlugosci drugiego tekstu
+        STA ,X+
+        DECB
+        BNE SE2
+SE3     STX STRSP
+        BRA SE1
+SE9     PULS X,PC
+
+; SPRIM: "tekst", zmienna, element tablicy lub funkcja tekstowa
+SPRIM   JSR SKIPSP
+        CMPA #'"'
+        BEQ SPLIT
+        LDX #SFUNTAB
+        JSR FINDKW
+        BNE SP1
+        JMP ,X
+SP1     LDX STRSP
+        PSHS X
+        JSR GETLVAL
+        LBCS SYNERR
+        TSTB
+        LBEQ ERRTYPE
+        PULS U          ; indeks tablicy mogl zostawic teksty - usun je
+        STU STRSP
+        JMP PUSHSTR
+SPLIT   LEAY 1,Y
+        LDX STRSP
+        PSHS X
+        CLR ,X+
+SL1     LDA ,Y
+        BEQ SL2
+        LEAY 1,Y
+        CMPA #'"'
+        BEQ SL2
+        CMPX #STREND
+        LBHS ERRSTR
+        STA ,X+
+        BRA SL1
+SL2     STX STRSP
+        TFR X,D
+        SUBD ,S
+        DECB
+        PULS X
+        STB ,X
+        RTS
+
+; PUSHSTR: kopiuje tekst spod X na stos tekstow -> X = kopia
+PUSHSTR LDU STRSP
+        PSHS U
+        CLRA
+        LDB ,X
+        ADDD #1
+        ADDD STRSP
+        CMPD #STREND
+        LBHI ERRSTR
+        LDB ,X+
+        STB ,U+
+        BEQ PSH2
+PSH1    LDA ,X+
+        STA ,U+
+        DECB
+        BNE PSH1
+PSH2    STU STRSP
+        PULS X,PC
+
+; STRSTORE: zapis tekstu X do zmiennej U (obcina do SMAX znakow)
+STRSTORE LDB ,X+
+        CMPB #SMAX
+        BLS SST1
+        LDB #SMAX
+SST1    STB ,U+
+        BEQ SST3
+SST2    LDA ,X+
+        STA ,U+
+        DECB
+        BNE SST2
+SST3    RTS
+
+; PRSTR: wypisuje tekst X
+PRSTR   LDB ,X+
+        BEQ PRS2
+PRS1    LDA ,X+
+        JSR OUTCH
+        DECB
+        BNE PRS1
+PRS2    RTS
+
+; STRCMP: porownanie tekstu U z tekstem X. B = 1 (U<X), 2 (rowne), 4 (U>X)
+STRCMP  LDA ,U+
+        LDB ,X+
+        PSHS D          ; ,S = dlugosc U, 1,S = dlugosc X
+SC1     TST ,S
+        BEQ SCUEND
+        TST 1,S
+        BEQ SCGT
+        LDA ,U+
+        CMPA ,X+
+        BLO SCLT
+        BHI SCGT
+        DEC ,S
+        DEC 1,S
+        BRA SC1
+SCUEND  TST 1,S
+        BEQ SCEQ
+SCLT    LDB #1
+        BRA SCX
+SCEQ    LDB #2
+        BRA SCX
+SCGT    LDB #4
+SCX     LEAS 2,S
+        RTS
+
+; GETRELOP: relacja pod Y -> B = maska (1 '<', 2 '=', 4 '>'), 0 = brak
+GETRELOP JSR SKIPSP
+        CLRB
+GR1     LDA ,Y
+        CMPA #'<'
+        BNE GR2
+        ORB #1
+        BRA GR4
+GR2     CMPA #'='
+        BNE GR3
+        ORB #2
+        BRA GR4
+GR3     CMPA #'>'
+        BNE GR5
+        ORB #4
+GR4     LEAY 1,Y
+        BRA GR1
+GR5     RTS
+
+; Porownanie tekstow w wyrazeniu: s1 relacja s2 -> 1 lub 0
+RELSTR  JSR SEXPR
+        PSHS X
+        JSR GETRELOP
+        TSTB
+        LBEQ ERRTYPE
+        PSHS B
+        JSR SEXPR
+        LDU 1,S
+        JSR STRCMP
+        ANDB ,S
+        LEAS 3,S
+        BEQ RSF
+        LDD #1
+        RTS
+RSF     LDD #0
+        RTS
+
+; ---- funkcje tekstowe (wynik X) ----
+F_CHR   LDX STRSP
+        PSHS X
+        JSR PAREXP
+        PULS X
+        JSR CHKSP8
+        LDA #1
+        STA ,X
+        STB 1,X
+        LEAU 2,X
+        STU STRSP
+        RTS
+
+F_STR   LDX STRSP
+        PSHS X
+        JSR PAREXP
+        LDX ,S
+        JSR CHKSP8
+        LEAX 1,X
+        STX STRPOS
+        INC TOSTR       ; PRNUM pisze do tekstu
+        JSR PRNUM
+        CLR TOSTR
+        PULS X
+        LDD STRPOS
+        STD STRSP
+        PSHS X
+        SUBD ,S++
+        DECB
+        STB ,X
+        RTS
+
+; CHKSP8: czy na stosie tekstow jest 8 wolnych bajtow od X
+CHKSP8  PSHS D
+        TFR X,D
+        ADDD #8
+        CMPD #STREND
+        LBHI ERRSTR
+        PULS D,PC
+
+; SARG1: ( tekst , liczba )  ->  X = tekst, B = liczba obcieta do 0..255
+SARG1   LDB #'('
+        JSR EXPECT
+        JSR SEXPR
+        PSHS X
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        JSR CLOSEP
+        JSR CLAMP8
+        PULS X,PC
+
+; CLAMP8: D -> B w zakresie 0..255
+CLAMP8  TSTA
+        BMI CLM0
+        BEQ CLM1
+        LDB #255
+CLM1    RTS
+CLM0    CLRB
+        RTS
+
+F_LEFT  BSR SARG1
+        CMPB ,X
+        BLS FLE1
+        LDB ,X
+FLE1    STB SCNT
+        CLR SOFF
+        BRA SUBSTR
+
+F_RIGHT BSR SARG1
+        CMPB ,X
+        BLS FRI1
+        LDB ,X
+FRI1    STB SCNT
+        LDA ,X
+        SUBA SCNT
+        STA SOFF
+        BRA SUBSTR
+
+; MID$(tekst, poczatek [, ile])  - poczatek od 1
+F_MID   LDB #'('
+        JSR EXPECT
+        JSR SEXPR
+        PSHS X
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        JSR CLAMP8
+        TSTB
+        BNE FMI1
+        INCB
+FMI1    DECB
+        STB SOFF
+        LDB #255
+        STB SCNT
+        JSR SKIPSP
+        CMPA #','
+        BNE FMI2
+        LEAY 1,Y
+        JSR EXPR
+        JSR CLAMP8
+        STB SCNT
+FMI2    JSR CLOSEP
+        PULS X
+        LDA ,X          ; dlugosc
+        CMPA SOFF
+        BHI FMI3
+        STA SOFF        ; poczatek za koncem -> tekst pusty
+        CLR SCNT
+        BRA SUBSTR
+FMI3    SUBA SOFF       ; ile znakow zostalo
+        CMPA SCNT
+        BHS SUBSTR
+        STA SCNT
+
+; SUBSTR: X = tekst; zostawia SCNT znakow od pozycji SOFF (od 0)
+SUBSTR  LDB SCNT
+        STB ,X
+        LEAU 1,X
+        PSHS X
+        LEAX 1,X
+        LDB SOFF
+        ABX
+        LDB SCNT
+        BEQ SUB2
+SUB1    LDA ,X+
+        STA ,U+
+        DECB
+        BNE SUB1
+SUB2    STU STRSP
+        PULS X,PC
+
+; ---- funkcje liczbowe z argumentem tekstowym (X = tekst, wynik D) ----
+F_LEN   LDB ,X
+        CLRA
+        RTS
+
+F_ASC   CLRA
+        LDB ,X
+        BEQ FAS1
+        LDB 1,X
+FAS1    RTS
+
+F_VAL   PSHS X          ; zakoncz tekst zerem
+        LDB ,X
+        LEAX 1,X
+        ABX
+        CLR ,X
+        PULS X
+        PSHS Y
+        LEAY 1,X
+        CLR INNEG
+        JSR SKIPSP
+        CMPA #'-'
+        BNE FVA1
+        INC INNEG
+        LEAY 1,Y
+FVA1    JSR GETNUM
+        BCC FVA2
+        LDD #0
+FVA2    TST INNEG
+        BEQ FVA3
+        JSR NEGD
+FVA3    PULS Y,PC
+
+; =====================================================================
+;  Dyski
+; =====================================================================
+; CLRREC: zeruje rekord opisu dysku
+CLRREC  LDX #DREC
+        LDB #64
+CRC1    CLR ,X+
+        DECB
+        BNE CRC1
+        LDA #$FF
+        STA DREC+51
+        RTS
+
+; STRTOREC: kopiuje tekst X do U (maks. B znakow; reszta rekordu juz wyzerowana)
+STRTOREC CMPB ,X
+        BLS STR1
+        LDB ,X
+STR1    LEAX 1,X
+        TSTB
+        BEQ STR3
+STR2    LDA ,X+
+        STA ,U+
+        DECB
+        BNE STR2
+STR3    RTS
+
+; RECNAME: wyrazenie tekstowe -> nazwa w rekordzie
+RECNAME JSR SEXPR
+        LDU #DREC
+        LDB #15
+        BRA STRTOREC
+
+; GETDRV: wyrazenie -> B = naped 0-3
+GETDRV  JSR EXPR
+        CMPD #3
+        LBHI ERRDRV
+        RTS
+
+; DISKCMD: A = rozkaz kontrolera dla rekordu DREC; blad -> komunikat
+DISKCMD LDX #DREC
+        STX DDMA
+        STA DCMD
+        LDA DCMD
+        BITA #$40
+        BNE DKERR
+        RTS
+DKERR   LDB DERR
+DKERRB  DECB            ; kod 1..7 -> komunikat
+        CMPB #6
+        BLS DKE1
+        LDB #4
+DKE1    ASLB
+        LDX #DKMSGS
+        ABX
+        LDX ,X
+        JMP ERROR
+
+; DRIVE d - naped dla SAVE i LOAD
+S_DRIVE JSR GETDRV
+        STB CURDRV
+        JMP NEXTST
+
+; MOUNT nazwa$, d - podlacza dysk z biblioteki do napedu d
+S_MOUNT JSR CLRREC
+        JSR RECNAME
+        LDB #','
+        JSR EXPECT
+        JSR GETDRV
+        STB DSEL
+        LDA #$13
+        JSR DISKCMD
+        JMP NEXTST
+
+; UNMOUNT d - odlacza dysk od napedu
+S_UMNT  JSR GETDRV
+        STB DSEL
+        LDA #$14
+        JSR DISKCMD
+        JMP NEXTST
+
+; RMDISK nazwa$ - usuwa dysk z biblioteki
+S_RMDSK JSR CLRREC
+        JSR RECNAME
+        LDA #$12
+        JSR DISKCMD
+        JMP NEXTST
+
+; MKDISK nazwa$, kb [, etykieta$] - tworzy dysk w bibliotece
+S_MKDSK JSR CLRREC
+        JSR RECNAME
+        LDB #','
+        JSR EXPECT
+        JSR EXPR        ; rozmiar w KB
+        TSTA
+        BMI MKBAD
+        CMPD #0
+        BEQ MKBAD
+        ASLB            ; sektory = KB * 2
+        ROLA
+        STD DREC+49
+        JSR SKIPSP
+        CMPA #','
+        BNE MKD1
+        LEAY 1,Y
+        JSR SEXPR
+        LDU #DREC+16
+        LDB #31
+        JSR STRTOREC
+MKD1     LDA #$11
+        JSR DISKCMD
+        JMP NEXTST
+MKBAD   LDX #MDINV
+        JMP ERROR
+
+; LABEL d, etykieta$ - zmienia etykiete dysku w napedzie d
+S_LABEL JSR GETDRV
+        STB DSEL
+        LDB #','
+        JSR EXPECT
+        JSR CLRREC
+        JSR SEXPR
+        LDU #DREC+16
+        LDB #31
+        JSR STRTOREC
+        LDA #$16
+        JSR DISKCMD
+        JMP NEXTST
+
+; DISKS - lista dyskow w bibliotece
+S_DISKS CLR DIDX
+        CLR DIDX+1
+DS1     JSR CLRREC
+        CLR DLBA
+        LDD DIDX
+        STD DLBA+1      ; numer pozycji w bibliotece
+        LDX #DREC
+        STX DDMA
+        LDA #$10
+        STA DCMD
+        LDA DCMD
+        BITA #$40
+        BNE DS9
+        JSR PRDREC
+        LDD DIDX
+        ADDD #1
+        STD DIDX
+        JSR CHKBRK
+        BCC DS1
+        JMP NEXTST
+DS9     LDB DERR
+        CMPB #1         ; "nie ma" = koniec listy
+        LBNE DKERRB
+        LDD DIDX
+        BNE DS10
+        LDX #MPUSTY
+        JSR PUTSX
+        JSR NEWLINE
+DS10    JMP NEXTST
+
+; DRIVES - zawartosc napedow 0-3
+S_DRVS  CLR DIDX
+DRV1    LDA DIDX
+        ADDA #'0'
+        JSR OUTCH
+        LDA #':'
+        JSR OUTCH
+        LDA #' '
+        JSR OUTCH
+        LDB DIDX
+        STB DSEL
+        JSR CLRREC
+        LDX #DREC
+        STX DDMA
+        LDA #$15
+        STA DCMD
+        LDA DCMD
+        BITA #$40
+        BNE DRV2
+        LDA #$FF        ; numer napedu juz wypisany
+        STA DREC+51
+        JSR PRDREC
+        BRA DRV3
+DRV2    LDX #MPUSTY
+        JSR PUTSX
+        JSR NEWLINE
+DRV3    INC DIDX
+        LDA DIDX
+        CMPA #4
+        BLO DRV1
+        JMP NEXTST
+
+; PRDREC: wypisuje rekord: nazwa, rozmiar, [naped], etykieta
+PRDREC  LDX #DREC
+        JSR PUTSX
+        LDB #18
+        JSR TABTO
+        LSR DREC+48     ; sektory / 2 = KB
+        ROR DREC+49
+        ROR DREC+50
+        LDD DREC+49
+        JSR PRUNS
+        LDX #MKB
+        JSR PUTSX
+        LDB #29
+        JSR TABTO
+        LDA DREC+51
+        CMPA #$FF
+        BEQ PDR1
+        LDA #'['
+        JSR OUTCH
+        LDA DREC+51
+        ADDA #'0'
+        JSR OUTCH
+        LDA #']'
+        JSR OUTCH
+PDR1    LDB #33
+        JSR TABTO
+        LDX #DREC+16
+        JSR PUTSX
+        JMP NEWLINE
+
+; TABTO: spacje do kolumny B
+TABTO   CMPB COL
+        BLS TT1
+        LDA #' '
+        JSR OUTCH
+        BRA TABTO
+TT1     RTS
 
 ; MATCHKW: X -> slowo (zakonczone 0). Z=1 i Y za slowem, gdy pasuje.
 MATCHKW JSR SKIPSP
@@ -1047,7 +1851,9 @@ GL3     CLR ,X
 ; =====================================================================
 ;  Wyjscie
 ; =====================================================================
-OUTCH   JSR PUTC
+OUTCH   TST TOSTR
+        BNE OCSTR
+        JSR PUTC
         CMPA #13
         BNE OC1
         CLR COL
@@ -1056,6 +1862,11 @@ OC1     CMPA #10
         BEQ OC2
         INC COL
 OC2     RTS
+OCSTR   PSHS X          ; STR$: znaki trafiaja do tekstu
+        LDX STRPOS
+        STA ,X+
+        STX STRPOS
+        PULS X,PC
 
 NEWLINE LDA #13
         BSR OUTCH
@@ -1125,6 +1936,19 @@ CLRVARS LDX #VARS
 CV1     CLR ,X+
         DECB
         BNE CV1
+        LDX #NARR       ; opisy tablic (NARR i SARR leza obok siebie)
+        LDB #208
+CV2     CLR ,X+
+        DECB
+        BNE CV2
+        LDX #SVARS      ; teksty puste
+        LDB #26
+CV3     CLR ,X
+        LEAX SSIZE,X
+        DECB
+        BNE CV3
+        LDX PROGEND     ; sterta tablic zaczyna sie za programem
+        STX HEAPP
         LDX #GSTACK
         STX GSP
         LDX #FSTACK
@@ -1152,13 +1976,23 @@ ERRNEXT LDX #MNEXT
         BRA ERROR
 ERRNEST LDX #MNEST
         BRA ERROR
-ERRDISK LDX #MDISK
-        BRA ERROR
+ERRDISK LDB DERR        ; dokladny powod z kontrolera
+        JMP DKERRB
 ERRNOPR LDX #MNOPR
         BRA ERROR
 ERRBIG  LDX #MBIG
         BRA ERROR
 ERRSLOT LDX #MSLOT
+        BRA ERROR
+ERRTYPE LDX #MTYPE
+        BRA ERROR
+ERRIDX  LDX #MIDX
+        BRA ERROR
+ERRREDM LDX #MREDIM
+        BRA ERROR
+ERRSTR  LDX #MSTR
+        BRA ERROR
+ERRDRV  LDX #MDRV
         BRA ERROR
 ERRLNUM LDX #MLNUM
 ERROR   TST COL
@@ -1244,6 +2078,33 @@ STMTAB  FCC "PRINT"
         FCC "BYE"
         FCB 0
         FDB S_BYE
+        FCC "DIM"
+        FCB 0
+        FDB S_DIM
+        FCC "DRIVES"    ; przed DRIVE (wspolny poczatek)
+        FCB 0
+        FDB S_DRVS
+        FCC "DRIVE"
+        FCB 0
+        FDB S_DRIVE
+        FCC "DISKS"
+        FCB 0
+        FDB S_DISKS
+        FCC "MKDISK"
+        FCB 0
+        FDB S_MKDSK
+        FCC "RMDISK"
+        FCB 0
+        FDB S_RMDSK
+        FCC "MOUNT"
+        FCB 0
+        FDB S_MOUNT
+        FCC "UNMOUNT"
+        FCB 0
+        FDB S_UMNT
+        FCC "LABEL"
+        FCB 0
+        FDB S_LABEL
         FCB 0
 
 FUNTAB  FCC "RND"
@@ -1258,6 +2119,37 @@ FUNTAB  FCC "RND"
         FCC "USR"
         FCB 0
         FDB F_USR
+        FCC "FRE"
+        FCB 0
+        FDB F_FRE
+        FCB 0
+
+SNFTAB  FCC "LEN"       ; funkcje liczbowe z argumentem tekstowym
+        FCB 0
+        FDB F_LEN
+        FCC "ASC"
+        FCB 0
+        FDB F_ASC
+        FCC "VAL"
+        FCB 0
+        FDB F_VAL
+        FCB 0
+
+SFUNTAB FCC "CHR$"      ; funkcje tekstowe
+        FCB 0
+        FDB F_CHR
+        FCC "STR$"
+        FCB 0
+        FDB F_STR
+        FCC "LEFT$"
+        FCB 0
+        FDB F_LEFT
+        FCC "RIGHT$"
+        FCB 0
+        FDB F_RIGHT
+        FCC "MID$"
+        FCB 0
+        FDB F_MID
         FCB 0
 
 KTHEN   FCC "THEN"
@@ -1279,7 +2171,7 @@ POW10   FDB 10000,1000,100,10,1
 ;  Komunikaty
 ; =====================================================================
 MBANNER FCB 13,10
-        FCC "MASZYNA BASIC v0.1"
+        FCC "MASZYNA BASIC v0.2"
         FCB 13,10,0
 MFREE   FCC " bajtow wolnych"
         FCB 13,10,0
@@ -1313,7 +2205,36 @@ MBIG    FCC "?PROGRAM ZA DUZY"
         FCB 0
 MSLOT   FCC "?SLOT 0-9"
         FCB 0
+MSLOTF  FCC "?SLOT POZA DYSKIEM"
+        FCB 0
 MLNUM   FCC "?NUMER LINII 1-32767"
+        FCB 0
+MTYPE   FCC "?ZLY TYP"
+        FCB 0
+MIDX    FCC "?ZLY INDEKS"
+        FCB 0
+MREDIM  FCC "?TABLICA JUZ ISTNIEJE"
+        FCB 0
+MSTR    FCC "?ZA DLUGI TEKST"
+        FCB 0
+MDRV    FCC "?NAPED 0-3"
+        FCB 0
+MDNF    FCC "?NIE MA TAKIEGO DYSKU"
+        FCB 0
+MDEX    FCC "?DYSK JUZ ISTNIEJE"
+        FCB 0
+MDBUSY  FCC "?DYSK JEST PODLACZONY"
+        FCB 0
+MDINV   FCC "?ZLA NAZWA LUB ROZMIAR"
+        FCB 0
+MDUNS   FCC "?BRAK BIBLIOTEKI DYSKOW"
+        FCB 0
+MDEMPTY FCC "?NAPED PUSTY"
+        FCB 0
+DKMSGS  FDB MDNF,MDEX,MDBUSY,MDINV,MDISK,MDUNS,MDEMPTY
+MKB     FCC " KB"
+        FCB 0
+MPUSTY  FCC "(pusty)"
         FCB 0
 MCLS    FCB 27
         FCC "[2J"
@@ -1359,8 +2280,24 @@ GSTACK  RMB 4*16        ; GOSUB: 16 poziomow
 GSTEND  EQU *
 FSTACK  RMB 10*8        ; FOR: 8 poziomow
 FSTEND  EQU *
+CURDRV  RMB 1           ; naped dla SAVE/LOAD
+DIDX    RMB 2
+HEAPP   RMB 2           ; pierwszy wolny bajt sterty tablic
+STRSP   RMB 2           ; szczyt stosu tekstow tymczasowych
+STRPOS  RMB 2           ; STR$: miejsce zapisu znaku
+TOSTR   RMB 1           ; <>0: OUTCH pisze do tekstu
+ESIZE   RMB 1           ; rozmiar elementu tablicy (2 lub SSIZE)
+SOFF    RMB 1
+SCNT    RMB 1
+NARR    RMB 4*26        ; tablice liczbowe: adres, liczba elementow
+SARR    RMB 4*26        ; tablice tekstowe
+SVARS   RMB SSIZE*26    ; zmienne A$-Z$
+DREC    RMB 64          ; rekord opisu dysku (DMA)
+STRSTK  RMB STKSIZE
+STREND  EQU *
+        RMB 2           ; zapas na znak konca (VAL)
 LINEBUF RMB 80
-INBUF   RMB 32
+INBUF   RMB SMAX+2
 DBUF    RMB 512         ; bufor sektora (SAVE/LOAD)
 PROGST  EQU *           ; tu zaczyna sie program BASIC
         END COLD

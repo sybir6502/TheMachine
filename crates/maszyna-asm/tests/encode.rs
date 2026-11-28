@@ -86,3 +86,11 @@ fn errors_are_reported() {
     let lines: Vec<usize> = e.iter().map(|e| e.line).collect();
     assert_eq!(lines, vec![2, 3, 4]);
 }
+
+#[test]
+fn duplicate_labels_are_errors() {
+    let e = assemble(" ORG 0\nA NOP\nB NOP\nA NOP\n BRA A\n").err().unwrap();
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].line, 4);
+    assert!(e[0].msg.contains("ponownie"), "{}", e[0].msg);
+}

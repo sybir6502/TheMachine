@@ -143,7 +143,7 @@ Q
 ";
     let (out, stop, _) = session(Some(&mut disk), 512, input, 200_000_000);
     assert_eq!(stop, StopReason::Exit(0), "{out}");
-    assert!(out.contains("MASZYNA BASIC"), "{out}");
+    assert!(out.contains("MASZYNA BASIC v0."), "{out}");
     assert!(out.contains("S=14\r\n"), "{out}");
     assert!(out.contains("3       -1      14      1       16"), "{out}");
     assert!(out.contains("20 GOSUB 100\r\nOK"), "{out}");
@@ -151,4 +151,140 @@ Q
     assert!(out.contains("?DZIELENIE PRZEZ ZERO"), "{out}");
     // program zapisany w slocie 2 (LBA 128 + 2*64)
     assert_eq!(&disk[256 * 512..256 * 512 + 2], b"BP");
+}
+
+/// Tymczasowy katalog biblioteki dysków, usuwany po teście.
+struct TempLib(std::path::PathBuf);
+impl TempLib {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("maszyna-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        TempLib(p)
+    }
+}
+impl Drop for TempLib {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Biblioteka w katalogu testu z dyskiem BASIC (startowym) w napędzie 0.
+fn basic_library(dir: &Path, label: &str) -> maszyna_host::disk::DiskLibrary {
+    let mut lib = maszyna_host::disk::DiskLibrary::open(dir).unwrap();
+    let (prog, load, exec) = sw("basic.asm");
+    let e = lib.create("basic", 256, "").unwrap();
+    std::fs::write(&e.path, boot_image(&prog, load, exec, e.sectors).unwrap()).unwrap();
+    maszyna_host::disk::store_label(&e.path, label).unwrap();
+    lib.mount(0, "basic").unwrap();
+    lib
+}
+
+/// Uruchamia Maszynę z biblioteką dysków (stan biblioteki zostaje na dysku hosta).
+fn library_session(lib: maszyna_host::disk::DiskLibrary, input: &str) -> (String, StopReason) {
+    let mut ram = vec![0u8; 512 * 1024];
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, CLOCK);
+    let r = m.run(400_000_000);
+    (m.sys.terminal.host.output_text(), r)
+}
+
+#[test]
+fn disk_library_api() {
+    use maszyna_core::DiskError;
+    use maszyna_host::disk::DiskLibrary;
+    let t = TempLib::new("api");
+    let mut lib = DiskLibrary::open(&t.0).unwrap();
+    assert!(lib.entries().is_empty());
+    lib.create("dane", 64, "Moje dane").unwrap();
+    lib.create("A-1_B", 16, "").unwrap();
+    assert_eq!(lib.create("DANE", 64, "").err(), Some(DiskError::Exists));
+    assert_eq!(lib.create("zla nazwa", 64, "").err(), Some(DiskError::Invalid));
+    assert_eq!(lib.create("x", 0, "").err(), Some(DiskError::Invalid));
+    let e = lib.entries();
+    assert_eq!(e.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["A-1_B", "DANE"]);
+    assert_eq!(e[1].sectors, 128);
+    assert_eq!(e[1].label, "Moje dane");
+    lib.mount(1, "dane").unwrap();
+    assert_eq!(lib.mount(2, "dane").err(), Some(DiskError::Busy));
+    assert_eq!(lib.delete("dane").err(), Some(DiskError::Busy));
+    assert_eq!(maszyna_core::Storage::sectors(&lib, 1), 128);
+    lib.unmount(1).unwrap();
+    assert_eq!(lib.unmount(1).err(), Some(DiskError::NoMedia));
+    lib.set_label("dane", "Nowa").unwrap();
+    assert_eq!(lib.find("DaNe").unwrap().label, "Nowa");
+    lib.delete("dane").unwrap();
+    assert_eq!(lib.find("dane").err(), Some(DiskError::NotFound));
+}
+
+#[test]
+fn basic_strings_and_arrays() {
+    let t = TempLib::new("str");
+    let lib = basic_library(&t.0, "");
+    let input = "B
+A$=\"Ala\":B$=A$+\" ma kota\"
+PRINT B$;\"|\";LEN(B$);\"|\";LEFT$(B$,3);\"|\";RIGHT$(B$,4);\"|\";MID$(B$,5,2)
+PRINT CHR$(72)+CHR$(73);ASC(\"A\");VAL(\"-12\")*2;STR$(7)+\"!\"
+IF A$<\"Ola\" AND A$=\"Ala\" THEN PRINT \"TAK\"
+DIM T(4),N$(2)
+FOR I=0 TO 4:T(I)=I*I:NEXT:PRINT T(0)+T(1)+T(2)+T(3)+T(4)
+N$(1)=\"jeden\":N$(2)=N$(1)+\"+\":PRINT N$(2);LEN(N$(0))
+PRINT T(5)
+X=A$
+Z(10)=3:PRINT Z(10)
+BYE
+Q
+";
+    let (out, stop) = library_session(lib, input);
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    assert!(out.contains("MASZYNA BASIC v0.2"), "{out}");
+    assert!(out.contains("Ala ma kota|11|Ala|kota|ma\r\n"), "{out}");
+    assert!(out.contains("HI65-247!\r\n"), "{out}");
+    assert!(out.contains("TAK\r\n"), "{out}");
+    assert!(out.contains("30\r\n"), "{out}");
+    assert!(out.contains("jeden+0\r\n"), "{out}");
+    assert!(out.contains("?ZLY INDEKS"), "{out}");
+    assert!(out.contains("?ZLY TYP"), "{out}");
+    assert!(out.contains("3\r\n"), "{out}");
+}
+
+#[test]
+fn basic_disk_commands() {
+    let t = TempLib::new("dsk");
+    let lib = basic_library(&t.0, "System");
+    let input = "B
+MKDISK \"gry\",128,\"Moje gry\"
+MKDISK \"gry\",128
+MOUNT \"gry\",2
+DRIVES
+10 PRINT \"z dysku\"
+DRIVE 2:SAVE 3
+DRIVE 2:SAVE 1
+NEW
+LOAD 1
+RUN
+LABEL 2,\"Nowa etykieta\"
+RMDISK \"gry\"
+UNMOUNT 2
+DISKS
+MKDISK \"tmp\",16:RMDISK \"tmp\"
+DISKS
+POKE $FF01,0
+";
+    let (out, stop) = library_session(lib, input);
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    assert!(out.contains("?DYSK JUZ ISTNIEJE"), "{out}");
+    assert!(out.contains("0: BASIC"), "{out}");
+    assert!(out.contains("System"), "{out}");
+    assert!(out.contains("2: GRY"), "{out}");
+    assert!(out.contains("Moje gry"), "{out}");
+    assert!(out.contains("3: (pusty)"), "{out}");
+    assert!(out.contains("?SLOT POZA DYSKIEM"), "{out}"); // slot 3 nie mieści się na 128 KB
+    assert!(out.contains("z dysku\r\n"), "{out}");
+    assert!(out.contains("?DYSK JEST PODLACZONY"), "{out}");
+    assert!(out.contains("Nowa etykieta"), "{out}");
+    assert!(!out.contains("TMP"), "{out}");
+    let lib = maszyna_host::disk::DiskLibrary::open(&t.0).unwrap();
+    let gry = lib.find("gry").unwrap();
+    assert_eq!(gry.label, "Nowa etykieta");
+    assert_eq!(gry.sectors, 256);
+    assert!(lib.find("tmp").is_err());
 }

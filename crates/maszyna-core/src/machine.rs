@@ -22,7 +22,7 @@
 //! $FF03 PAGES   R    liczba stron RAM (16 KB każda; 0 = 256 stron)
 //! $FF08-$FF0B   R/W  MMU: numer strony fizycznej dla okien 0-3
 //! $FF10-$FF12        terminal (patrz devices::terminal)
-//! $FF20-$FF29        dysk     (patrz devices::disk)
+//! $FF20-$FF2B        dysk, 4 napędy (patrz devices::disk)
 //! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
 //! ```
 
@@ -31,7 +31,7 @@ use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
 use crate::devices::terminal::TerminalPort;
 use crate::devices::timer::Timer;
-use crate::devices::{BlockDevice, Terminal, SECTOR_SIZE};
+use crate::devices::{DiskRecord, Storage, Terminal, RECORD_SIZE, SECTOR_SIZE};
 
 pub const PAGE_SIZE: usize = 0x4000;
 pub const IO_BASE: u16 = 0xFF00;
@@ -44,7 +44,7 @@ pub const MACHINE_ID: u8 = b'M';
 const TERM_POLL_CYCLES: u32 = 2000;
 
 /// Wszystko poza CPU: pamięć, MMU i urządzenia. Implementuje [`Bus`].
-pub struct System<'a, T: Terminal, D: BlockDevice> {
+pub struct System<'a, T: Terminal, D: Storage> {
     ram: &'a mut [u8],
     rom: &'a [u8],
     pages: usize,
@@ -57,7 +57,7 @@ pub struct System<'a, T: Terminal, D: BlockDevice> {
     poll_acc: u32,
 }
 
-impl<'a, T: Terminal, D: BlockDevice> System<'a, T, D> {
+impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
     /// Tłumaczy adres CPU na indeks w fizycznym RAM.
     #[inline]
     pub fn phys(&self, addr: u16) -> usize {
@@ -135,8 +135,23 @@ impl<'a, T: Terminal, D: BlockDevice> System<'a, T, D> {
                         self.disk.buf[i] = self.ram[p];
                     }
                     self.disk.complete_write_dma();
-                    if self.disk.read(0) & 0x40 == 0 {
+                    if !self.disk.has_error() {
                         self.disk.advance_dma();
+                    }
+                }
+                DiskAction::Record { cmd, write_back } => {
+                    let base = self.disk.dma;
+                    let mut raw = [0u8; RECORD_SIZE];
+                    for (i, b) in raw.iter_mut().enumerate() {
+                        *b = self.ram[self.phys(base.wrapping_add(i as u16))];
+                    }
+                    let mut rec = DiskRecord::from_bytes(&raw);
+                    self.disk.record_command(cmd, &mut rec);
+                    if write_back && !self.disk.has_error() {
+                        for (i, b) in rec.to_bytes().iter().enumerate() {
+                            let p = self.phys(base.wrapping_add(i as u16));
+                            self.ram[p] = *b;
+                        }
                     }
                 }
             },
@@ -146,7 +161,7 @@ impl<'a, T: Terminal, D: BlockDevice> System<'a, T, D> {
     }
 }
 
-impl<T: Terminal, D: BlockDevice> Bus for System<'_, T, D> {
+impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
     #[inline]
     fn read(&mut self, addr: u16) -> u8 {
         if (IO_BASE..=IO_END).contains(&addr) {
@@ -181,12 +196,12 @@ pub enum StopReason {
     IllegalOpcode { pc: u16, opcode: u16 },
 }
 
-pub struct Machine<'a, T: Terminal, D: BlockDevice> {
+pub struct Machine<'a, T: Terminal, D: Storage> {
     pub cpu: Cpu,
     pub sys: System<'a, T, D>,
 }
 
-impl<'a, T: Terminal, D: BlockDevice> Machine<'a, T, D> {
+impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
     /// `ram` – co najmniej 64 KB (4 strony), wielokrotność 16 KB;
     /// `rom` – do 4 KB, odwzorowany od $F000;
     /// `clock_hz` – nominalne taktowanie (dla zegara 50 Hz).

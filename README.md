@@ -10,33 +10,45 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
   adresowania, przerwania NMI/FIRQ/IRQ, SWI1-3, CWAI, SYNC, liczenie cykli
 * **Pamięć z bankami**: MMU z 4 oknami po 16 KB, od 64 KB do 4 MB RAM (domyślnie 512 KB)
 * **Terminal znakowy ASCII**: port w stylu ACIA, z opcjonalnym przerwaniem przy odbiorze
-* **Dysk**: obraz dysku (plik) z sektorami 512 B, transfer PIO lub DMA
+* **Dyski**: 4 napędy, obrazy z sektorami 512 B, transfer PIO lub DMA; biblioteka dysków
+  (tworzenie, podłączanie, usuwanie, etykiety, lista) dostępna z hosta i z wnętrza Maszyny
 * **Zegar 50 Hz** generujący przerwania IRQ
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
-* **MASZYNA BASIC**: interpreter BASIC-a z zapisem programów na dysku (opis w [docs/BASIC.md](docs/BASIC.md))
+* **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
+  zapisem programów i zarządzaniem dyskami (opis w [docs/BASIC.md](docs/BASIC.md))
 
 ## BASIC
 
 ```bash
-./target/release/maszyna mkdisk basic.img --boot sw/basic.asm
+./target/release/maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
 ```
 ```bash
-./target/release/maszyna run --disk basic.img
+./target/release/maszyna run --disk basic
 ```
 
 W monitorze wpisz `B`:
 
 ```text
-MASZYNA BASIC v0.1
-24779 bajtow wolnych
+MASZYNA BASIC v0.2
+19628 bajtow wolnych
 OK
-10 FOR I=1 TO 3: PRINT I;" ";I*I: NEXT I
+10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
+20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
 RUN
-1 1
-2 4
-3 9
+1. Ala (3 znaki)
+2. Ola (3 znaki)
+OK
+MKDISK "gry", 512, "Moje gry"
+OK
+MOUNT "gry", 1
+OK
+DRIVES
+0: BASIC          1024 KB        MASZYNA BASIC
+1: GRY            512 KB         Moje gry
+2: (pusty)
+3: (pusty)
 OK
 ```
 
@@ -79,7 +91,13 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 |---|---|
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
-| `maszyna mkdisk dysk.img [--size KB] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku |
+| `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
+| `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
+| `maszyna disk create NAZWA [--size KB] [--label T] [--boot prog.asm]` | utwórz dysk w bibliotece |
+| `maszyna disk delete NAZWA` / `maszyna disk label NAZWA TEKST` | usuń dysk / zmień etykietę |
+
+`run --disk` przyjmuje nazwę z biblioteki lub ścieżkę do obrazu; `--mount N=NAZWA` podłącza
+dysk do napędu N (1-3).
 
 Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk dysk.img --mhz 0`.
 
@@ -113,9 +131,10 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-25 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+29 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
-banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC).
+banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
+biblioteka dysków).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

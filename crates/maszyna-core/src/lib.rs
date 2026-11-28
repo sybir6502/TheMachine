@@ -15,5 +15,7 @@ pub mod machine;
 
 pub use bus::Bus;
 pub use cpu::{Cpu, CpuState, Registers};
-pub use devices::{BlockDevice, NullDisk, NullTerminal, RamDisk, Terminal, SECTOR_SIZE};
+pub use devices::{
+    BlockDevice, DiskError, DiskRecord, LibraryOp, NullDisk, NullTerminal, RamDisk, Storage, Terminal, DRIVES, SECTOR_SIZE,
+};
 pub use machine::{Machine, StopReason, System};

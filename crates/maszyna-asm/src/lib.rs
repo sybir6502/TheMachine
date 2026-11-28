@@ -201,6 +201,8 @@ struct Assembler {
     symbols: HashMap<String, u16>,
     /// Wybór rozmiaru argumentu z 1. przebiegu (numer linii -> wariant).
     sizes: HashMap<usize, u8>,
+    /// Etykiety zdefiniowane w bieżącym przebiegu (wykrywanie powtórzeń).
+    defined: std::collections::HashSet<String>,
     mem: Vec<Option<u8>>,
     errors: Vec<AsmError>,
     entry: Option<u16>,
@@ -221,6 +223,7 @@ impl Assembler {
         self.pc = 0;
         self.dp = 0;
         self.ended = false;
+        self.defined.clear();
         self.mem = vec![None; 0x10000];
         self.listing.clear();
         for (i, raw) in src.lines().enumerate() {
@@ -275,7 +278,7 @@ impl Assembler {
         if !is_ident(&key) {
             return Err(format!("niepoprawna etykieta '{name}'"));
         }
-        if self.pass == 1 && self.symbols.contains_key(&key) {
+        if !self.defined.insert(key.clone()) {
             return Err(format!("etykieta '{name}' zdefiniowana ponownie"));
         }
         if self.pass == 1 {

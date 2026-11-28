@@ -26,3 +26,6 @@ rustc-ice-*.txt
 # Maszyna: obrazy dysków i pliki binarne programów
 *.img
 *.bin
+
+# Domyślna biblioteka dysków Maszyny
+/dyski/

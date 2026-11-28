@@ -4,14 +4,14 @@
 
 ```text
 ┌───────────────────────────── platforma (host / MCU) ─────────────────────────────┐
-│  RAM: &mut [u8]   ROM: &[u8]   impl Terminal   impl BlockDevice   pętla run()     │
+│  RAM: &mut [u8]   ROM: &[u8]   impl Terminal   impl Storage       pętla run()     │
 └──────────────────────────────────────┬────────────────────────────────────────────┘
                                        │
 ┌──────────────────────────── maszyna-core (no_std) ────────────────────────────────┐
 │  Machine { cpu: Cpu, sys: System }                                                │
 │     Cpu ── Bus::read/write ──> System: MMU + ROM + I/O                            │
 │                                  ├─ TerminalPort<T>   ($FF10)                     │
-│                                  ├─ DiskController<D> ($FF20, DMA przez MMU)      │
+│                                  ├─ DiskController<S> ($FF20, 4 napędy, DMA)      │
 │                                  └─ Timer 50 Hz       ($FF30)                     │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -52,18 +52,47 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF10` | R | terminal, status: b0 = znak odebrany, b1 = nadajnik wolny, b7 = IRQ |
 | `$FF11` | R/W | terminal, dane |
 | `$FF12` | R/W | terminal, sterowanie: b0 = IRQ przy odbiorze znaku |
-| `$FF20` | R/W | dysk: zapis = rozkaz, odczyt = status (b7 nośnik, b6 błąd, b0 dane w buforze) |
+| `$FF20` | R/W | dysk: zapis = rozkaz, odczyt = status (b7 nośnik w wybranym napędzie, b6 błąd, b0 dane w buforze) |
 | `$FF21-$FF23` | R/W | dysk: LBA (24 bity, big-endian) |
 | `$FF24` | R/W | dysk: port danych bufora (PIO) |
 | `$FF25-$FF26` | R/W | dysk: adres DMA (adres CPU, tłumaczony przez MMU) |
-| `$FF27-$FF29` | R | dysk: pojemność w sektorach |
+| `$FF27-$FF29` | R | dysk: pojemność wybranego napędu w sektorach |
+| `$FF2A` | R/W | dysk: wybrany napęd 0-3 |
+| `$FF2B` | R | dysk: kod błędu ostatniej operacji (0 = brak) |
 | `$FF30` | R/W | zegar: zapis b0 = IRQ włączone; odczyt b7 = tyknięcie (odczyt kasuje) |
 | `$FF31` | R | zegar: licznik tyknięć mod 256 |
 
-Rozkazy dysku: `$00` zeruj wskaźnik bufora, `$01` czytaj do bufora, `$02` zapisz bufor,
-`$03` czytaj przez DMA, `$04` zapisz przez DMA. Operacje są natychmiastowe.
-Po sukcesie LBA rośnie o 1, a adres DMA o 512, więc kolejne sektory czyta się,
-powtarzając sam rozkaz.
+Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
+`$01` czytaj do bufora, `$02` zapisz bufor, `$03` czytaj przez DMA, `$04` zapisz przez DMA.
+Operacje są natychmiastowe. Po sukcesie LBA rośnie o 1, a adres DMA o 512,
+więc kolejne sektory czyta się, powtarzając sam rozkaz.
+
+Rozkazy biblioteki dysków wymieniają z programem 64-bajtowy rekord pod adresem DMA:
+
+| bajty | pole |
+|---|---|
+| 0-15 | nazwa dysku (ASCII, zakończona 0) |
+| 16-47 | etykieta (ASCII, zakończona 0) |
+| 48-50 | rozmiar w sektorach (big-endian) |
+| 51 | napęd, do którego dysk jest podłączony (`$FF` = żaden) |
+
+| rozkaz | działanie |
+|---|---|
+| `$10` | wypełnij rekord opisem dysku nr LBA w bibliotece (kolejność alfabetyczna; błąd 1 = koniec listy) |
+| `$11` | utwórz dysk: nazwa, rozmiar (parzysta liczba sektorów) i etykieta z rekordu |
+| `$12` | usuń dysk o nazwie z rekordu |
+| `$13` | podłącz dysk o nazwie z rekordu do wybranego napędu |
+| `$14` | odłącz wybrany napęd |
+| `$15` | wypełnij rekord opisem dysku w wybranym napędzie |
+| `$16` | ustaw etykietę (z rekordu) dysku w wybranym napędzie |
+
+Kody błędów (`$FF2B`): 1 nie ma takiego dysku, 2 dysk już istnieje, 3 dysk podłączony,
+4 niepoprawna nazwa, rozmiar lub sektor, 5 błąd wejścia/wyjścia, 6 operacja niedostępna,
+7 napęd pusty.
+
+**Etykieta** jest zapisana w samym obrazie: sektor 0, bajty `$10-$2F` (zakończona 0).
+Nie koliduje z nagłówkiem dysku startowego (bajty 0-7). Program, który nadpisze
+cały sektor 0, kasuje też etykietę.
 
 Przerwania: terminal i zegar zgłaszają **IRQ** (linia poziomowa). FIRQ i NMI są
 dostępne w API rdzenia (`Cpu::set_firq`, `Cpu::nmi`) dla przyszłych urządzeń.
@@ -108,6 +137,33 @@ Sektor 0: `"M9"`, adres ładowania (2 B), adres startu (2 B), liczba sektorów p
 wszystko big-endian. Program zajmuje sektory od LBA 1. Polecenie `B` ładuje go
 i wywołuje; `RTS` programu wraca do monitora. Obraz tworzy `maszyna mkdisk --boot`.
 
+## Biblioteka dysków
+
+Na hoście biblioteka to katalog z plikami `NAZWA.img`. Domyślnie jest to `./dyski`;
+zmienia go zmienna `MASZYNA_DYSKI` lub opcja `--lib KATALOG`. Katalog tworzy się sam.
+
+```bash
+maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
+```
+```bash
+maszyna disk create dane --size 512 --label "Moje dane"
+```
+```bash
+maszyna disk list
+```
+```bash
+maszyna run --disk basic --mount 1=dane
+```
+
+`--disk` (napęd 0) i `--mount N=…` przyjmują nazwę z biblioteki albo ścieżkę do dowolnego
+pliku obrazu. Z wnętrza Maszyny biblioteką zarządzają rozkazy `$10-$16`, w BASIC-u
+polecenia `DISKS`, `DRIVES`, `MKDISK`, `RMDISK`, `MOUNT`, `UNMOUNT`, `LABEL`.
+
+W rdzeniu (`no_std`) pamięć masową opisuje cecha `Storage`: sektory dla napędów 0-3
+oraz opcjonalna metoda `library()`. Każde `BlockDevice` (np. `RamDisk`) jest automatycznie
+jednonapędowym `Storage` bez biblioteki. Na mikrokontrolerze bibliotekę można zbudować
+np. z plików na karcie SD.
+
 ## Assembler
 
 Składnia w stylu Motoroli. Etykiety zaczynają się od pierwszej kolumny lub kończą `:`,
@@ -132,7 +188,7 @@ impl maszyna_core::Terminal for Uart {
     fn poll(&mut self) -> Option<u8> { /* odczyt nieblokujący */ }
     fn put(&mut self, b: u8) { /* zapis */ }
 }
-// Dysk: maszyna_core::RamDisk na obrazie w RAM/flash albo własny BlockDevice na karcie SD (SPI).
+// Dysk: maszyna_core::RamDisk na obrazie w RAM/flash albo własny BlockDevice / Storage na karcie SD (SPI).
 
 let mut m = maszyna_core::Machine::new(unsafe { &mut RAM }, ROM, Uart(..), disk, 2_000_000);
 loop {
@@ -157,7 +213,7 @@ zaimplementować wariant `System` czytający strony przez pamięć podręczną, 
 
 * Liczba cykli zgodna z tabelami MC6809 (nie są emulowane cykle magistrali „martwe”).
 * Nieudokumentowane kody 6809 zatrzymują CPU zamiast naśladować krzem.
-* Jeden dysk. Kolejny krok to rejestr wyboru napędu i system plików,
-  np. prosty własny FS albo port FLEX lub OS-9 (Level II wymaga MMU, więc potrzebne byłoby dopasowanie).
+* Brak systemu plików: programy BASIC zajmują stałe sloty. Kolejny krok to prosty własny FS
+  albo port FLEX lub OS-9 (Level II wymaga MMU, więc potrzebne byłoby dopasowanie).
 * Brak firmware dla konkretnej płytki: rdzeń jest gotowy, potrzebny jest crate z HAL
   (rp235x-hal / embassy-rp) i sterownikiem UART/USB oraz karty SD.

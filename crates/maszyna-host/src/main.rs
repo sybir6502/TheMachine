@@ -1,8 +1,7 @@
 //! `maszyna` – uruchamianie Maszyny 6809 i narzędzia (assembler, tworzenie dysku).
 
-use maszyna_core::devices::BlockDevice;
-use maszyna_core::{Machine, NullDisk, StopReason, SECTOR_SIZE};
-use maszyna_host::disk::{boot_image, FileDisk};
+use maszyna_core::{Machine, StopReason, Storage, SECTOR_SIZE};
+use maszyna_host::disk::{boot_image, error_text, normalize_name, store_label, DiskLibrary, MAX_DISK_KB};
 use maszyna_host::term::ConsoleTerminal;
 use maszyna_host::{DEFAULT_CLOCK_HZ, MONITOR_ROM};
 use std::path::{Path, PathBuf};
@@ -14,15 +13,24 @@ Maszyna 6809 – wirtualny komputer 8-bitowy
 
 UŻYCIE:
   maszyna run [opcje]              uruchom Maszynę (monitor w ROM)
-      --disk PLIK                  obraz dysku (sektory 512 B)
+      --disk NAZWA|PLIK            dysk w napędzie 0: nazwa z biblioteki lub ścieżka do obrazu
+      --mount N=NAZWA|PLIK         dysk w napędzie N (0-3), można powtarzać
+      --lib KATALOG                biblioteka dysków (domyślnie $MASZYNA_DYSKI lub ./dyski)
       --ram KB                     rozmiar RAM, wielokrotność 16 (domyślnie 512)
       --mhz N                      taktowanie, 0 = bez ograniczeń (domyślnie 2)
       --rom PLIK                   własny ROM (do 4 KB, mapowany na koniec $FFFF)
       --trace                      ślad wykonania na stderr
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
-  maszyna mkdisk PLIK.img [--size KB] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
-                                   utwórz obraz dysku (opcjonalnie startowy)
+  maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
+                                   utwórz obraz dysku w dowolnym miejscu (opcjonalnie startowy)
+
+  maszyna disk list                lista dysków w bibliotece
+  maszyna disk create NAZWA [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin]
+                                   utwórz dysk w bibliotece (domyślnie 1024 KB)
+  maszyna disk delete NAZWA        usuń dysk z biblioteki
+  maszyna disk label NAZWA TEKST   ustaw etykietę dysku
+      (dla poleceń disk także --lib KATALOG)
 
 W trakcie pracy Ctrl+] kończy emulator. Polecenie H w monitorze wyświetla pomoc.";
 
@@ -32,6 +40,7 @@ fn main() -> ExitCode {
         Some("run") => cmd_run(&args[1..]),
         Some("asm") => cmd_asm(&args[1..]),
         Some("mkdisk") => cmd_mkdisk(&args[1..]),
+        Some("disk") => cmd_disk(&args[1..]),
         _ => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -78,6 +87,13 @@ impl Opts {
         }
         Ok(None)
     }
+    fn get_all(&self, name: &str) -> Result<Vec<&str>, String> {
+        self.named
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(n, v)| v.as_deref().ok_or_else(|| format!("{n} wymaga wartości")))
+            .collect()
+    }
     fn flag(&self, name: &str) -> bool {
         self.named.iter().any(|(n, _)| n == name)
     }
@@ -102,7 +118,7 @@ fn parse_num(s: &str) -> Result<u32, String> {
 
 fn cmd_run(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--trace"]);
-    o.check(&["--disk", "--ram", "--mhz", "--rom", "--trace"])?;
+    o.check(&["--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace"])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
         return Err("--ram: od 64 do 4096 KB, wielokrotność 16".into());
@@ -125,16 +141,19 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     };
 
     let mut ram = vec![0u8; ram_kb as usize * 1024];
-    let disk: Box<dyn BlockDevice> = match o.get(&["--disk"])? {
-        Some(p) => {
-            let d = FileDisk::open(Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
-            if d.is_read_only() {
-                eprintln!("uwaga: obraz {p} otwarty tylko do odczytu");
-            }
-            Box::new(d)
-        }
-        None => Box::new(NullDisk),
-    };
+    let mut lib = open_library(&o)?;
+    let mut mounts: Vec<(u8, &str)> = vec![];
+    if let Some(d) = o.get(&["--disk"])? {
+        mounts.push((0, d));
+    }
+    for m in o.get_all("--mount")? {
+        let (d, n) = m.split_once('=').ok_or("--mount: oczekiwano N=NAZWA")?;
+        let d: u8 = d.parse().map_err(|_| "--mount: numer napędu 0-3")?;
+        mounts.push((d, n));
+    }
+    for (drive, what) in mounts {
+        mount_any(&mut lib, drive, what)?;
+    }
     let term = ConsoleTerminal::new();
     let quit = term.quit.clone();
     let interactive = term.is_interactive();
@@ -142,7 +161,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         eprint!("[Maszyna 6809: {ram_kb} KB RAM, {mhz} MHz; Ctrl+] = wyjście]\r\n");
     }
 
-    let mut m = Machine::new(&mut ram, &rom_data, term, DynDisk(disk), clock_hz);
+    let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
     let trace = o.flag("--trace");
     // porcja 10 ms czasu emulowanego
     let slice = (clock_hz / 100) as u64;
@@ -198,7 +217,7 @@ fn fmt_regs(r: &maszyna_core::Registers) -> String {
     )
 }
 
-fn run_traced<T: maszyna_core::Terminal, D: BlockDevice>(m: &mut Machine<T, D>, cycles: u64) -> StopReason {
+fn run_traced<T: maszyna_core::Terminal, D: Storage>(m: &mut Machine<T, D>, cycles: u64) -> StopReason {
     use maszyna_core::Bus;
     let target = m.cpu.cycles + cycles;
     while m.cpu.cycles < target {
@@ -213,18 +232,48 @@ fn run_traced<T: maszyna_core::Terminal, D: BlockDevice>(m: &mut Machine<T, D>, 
     StopReason::Budget
 }
 
-/// Opakowanie pozwalające użyć `Box<dyn BlockDevice>` jako parametru generycznego.
-struct DynDisk(Box<dyn BlockDevice>);
-impl BlockDevice for DynDisk {
-    fn sectors(&self) -> u32 {
-        self.0.sectors()
+fn library_dir(o: &Opts) -> Result<PathBuf, String> {
+    Ok(match o.get(&["--lib"])? {
+        Some(d) => PathBuf::from(d),
+        None => std::env::var_os("MASZYNA_DYSKI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("dyski")),
+    })
+}
+
+fn open_library(o: &Opts) -> Result<DiskLibrary, String> {
+    let dir = library_dir(o)?;
+    DiskLibrary::open(&dir).map_err(|e| format!("biblioteka dysków {}: {e}", dir.display()))
+}
+
+/// Podłącza dysk z biblioteki (po nazwie) albo plik (po ścieżce).
+fn mount_any(lib: &mut DiskLibrary, drive: u8, what: &str) -> Result<(), String> {
+    let path = Path::new(what);
+    let r = if path.is_file() {
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("DYSK");
+        lib.mount_path(drive, path, name)
+    } else {
+        lib.mount(drive, what)
+    };
+    r.map_err(|e| format!("napęd {drive} ({what}): {}", error_text(e)))
+}
+
+/// Program startowy z pliku .asm lub .bin: (kod, adres ładowania, adres startu).
+fn boot_program(o: &Opts, p: &Path) -> Result<(Vec<u8>, u16, u16), String> {
+    let (prog, mut load, mut exec) = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("asm")) {
+        let a = assemble(p)?;
+        let (lo, hi) = a.range().ok_or("program nie zawiera kodu")?;
+        (a.image(lo, hi, 0), lo, a.entry.unwrap_or(lo))
+    } else {
+        let d = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        (d, 0x1000, 0x1000)
+    };
+    if let Some(l) = o.get(&["--load"])? {
+        load = parse_num(l)? as u16;
+        exec = load;
     }
-    fn read_sector(&mut self, lba: u32, buf: &mut [u8; SECTOR_SIZE]) -> bool {
-        self.0.read_sector(lba, buf)
+    if let Some(e) = o.get(&["--exec"])? {
+        exec = parse_num(e)? as u16;
     }
-    fn write_sector(&mut self, lba: u32, buf: &[u8; SECTOR_SIZE]) -> bool {
-        self.0.write_sector(lba, buf)
-    }
+    Ok((prog, load, exec))
 }
 
 fn assemble(path: &Path) -> Result<maszyna_asm::Assembly, String> {
@@ -259,7 +308,7 @@ fn cmd_asm(args: &[String]) -> Result<u8, String> {
 
 fn cmd_mkdisk(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--force"]);
-    o.check(&["--size", "--boot", "--load", "--exec", "--force"])?;
+    o.check(&["--size", "--label", "--boot", "--load", "--exec", "--force"])?;
     let out = PathBuf::from(o.free.first().ok_or("brak nazwy pliku obrazu")?);
     if out.exists() && !o.flag("--force") {
         return Err(format!("{} już istnieje (użyj --force, aby nadpisać)", out.display()));
@@ -269,28 +318,69 @@ fn cmd_mkdisk(args: &[String]) -> Result<u8, String> {
     let img = match o.get(&["--boot"])? {
         None => vec![0u8; sectors as usize * SECTOR_SIZE],
         Some(p) => {
-            let p = Path::new(p);
-            let (prog, mut load, mut exec) = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("asm")) {
-                let a = assemble(p)?;
-                let (lo, hi) = a.range().ok_or("program nie zawiera kodu")?;
-                (a.image(lo, hi, 0), lo, a.entry.unwrap_or(lo))
-            } else {
-                let d = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-                (d, 0x1000, 0x1000)
-            };
-            if let Some(l) = o.get(&["--load"])? {
-                load = parse_num(l)? as u16;
-                exec = load;
-            }
-            if let Some(e) = o.get(&["--exec"])? {
-                exec = parse_num(e)? as u16;
-            }
+            let (prog, load, exec) = boot_program(&o, Path::new(p))?;
             let img = boot_image(&prog, load, exec, sectors)?;
             println!("program: {} B, ładowany od ${load:04X}, start ${exec:04X}", prog.len());
             img
         }
     };
     std::fs::write(&out, img).map_err(|e| e.to_string())?;
+    if let Some(l) = o.get(&["--label"])? {
+        store_label(&out, l).map_err(|e| e.to_string())?;
+    }
     println!("{}: {size_kb} KB ({sectors} sektorów)", out.display());
+    Ok(0)
+}
+
+fn cmd_disk(args: &[String]) -> Result<u8, String> {
+    let o = Opts::parse(args, &[]);
+    o.check(&["--lib", "--size", "--label", "--boot", "--load", "--exec"])?;
+    let mut lib = open_library(&o)?;
+    let err = |e| error_text(e).to_string();
+    let arg = |i: usize, what: &str| o.free.get(i).map(String::as_str).ok_or(format!("brak argumentu: {what}"));
+    match arg(0, "list|create|delete|label")? {
+        "list" | "ls" => {
+            let entries = lib.entries();
+            println!("Biblioteka: {}", lib.dir().display());
+            if entries.is_empty() {
+                println!("(brak dysków)");
+            }
+            for e in entries {
+                println!("{:<15} {:>6} KB  {}", e.name, e.sectors / 2, e.label);
+            }
+        }
+        "create" | "new" => {
+            let name = arg(1, "NAZWA")?;
+            let size_kb = o.get(&["--size"])?.map(parse_num).transpose()?.unwrap_or(1024);
+            if size_kb == 0 || size_kb > MAX_DISK_KB {
+                return Err(format!("rozmiar: 1-{MAX_DISK_KB} KB"));
+            }
+            let label = o.get(&["--label"])?.unwrap_or("");
+            let e = lib.create(name, size_kb, "").map_err(err)?;
+            if let Some(p) = o.get(&["--boot"])? {
+                let (prog, load, exec) = boot_program(&o, Path::new(p))?;
+                let img = boot_image(&prog, load, exec, e.sectors).inspect_err(|_| {
+                    let _ = lib.delete(&e.name);
+                })?;
+                std::fs::write(&e.path, img).map_err(|e| e.to_string())?;
+                println!("program startowy: {} B, ładowany od ${load:04X}, start ${exec:04X}", prog.len());
+            }
+            if !label.is_empty() {
+                store_label(&e.path, label).map_err(|e| e.to_string())?;
+            }
+            println!("utworzono {} ({size_kb} KB): {}", e.name, e.path.display());
+        }
+        "delete" | "rm" => {
+            let name = arg(1, "NAZWA")?;
+            lib.delete(name).map_err(err)?;
+            println!("usunięto {}", normalize_name(name).map_err(err)?);
+        }
+        "label" => {
+            let name = arg(1, "NAZWA")?;
+            let text = o.free[2..].join(" ");
+            lib.set_label(name, &text).map_err(err)?;
+        }
+        other => return Err(format!("nieznane polecenie disk {other}")),
+    }
     Ok(0)
 }

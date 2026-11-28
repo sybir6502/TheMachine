@@ -1,15 +1,18 @@
 # MASZYNA BASIC
 
-Interpreter BASIC-a dla Maszyny 6809, napisany w assemblerze (`sw/basic.asm`, ok. 3 KB).
-Liczby są całkowite, 16-bitowe ze znakiem (od -32768 do 32767).
+Interpreter BASIC-a dla Maszyny 6809, napisany w assemblerze (`sw/basic.asm`, ok. 5 KB kodu).
+Liczby są całkowite, 16-bitowe ze znakiem (od -32768 do 32767). Są też zmienne tekstowe,
+tablice i polecenia do zarządzania dyskami.
 
 ## Uruchomienie
 
+Najprościej z biblioteki dysków (katalog `dyski/`, patrz [ARCHITEKTURA.md](ARCHITEKTURA.md#biblioteka-dysków)):
+
 ```bash
-./target/release/maszyna mkdisk basic.img --boot sw/basic.asm
+./target/release/maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
 ```
 ```bash
-./target/release/maszyna run --disk basic.img
+./target/release/maszyna run --disk basic
 ```
 
 W monitorze wpisz `B`. BASIC zgłasza się komunikatem `OK`.
@@ -22,56 +25,121 @@ Linia zaczynająca się od numeru (1-32767) trafia do programu. Linia o tym samy
 zastępuje starą, a sam numer usuwa linię. Linia bez numeru wykonuje się od razu.
 W jednej linii można umieścić kilka instrukcji, oddzielając je `:`.
 Małe litery poza cudzysłowem są zamieniane na wielkie.
+Zmiana programu kasuje zmienne i tablice, bo tablice leżą w pamięci zaraz za programem.
 
 | polecenie | działanie |
 |---|---|
 | `RUN` | uruchom program (zeruje zmienne) |
 | `LIST` / `LIST n` / `LIST n,` / `LIST n,m` | całość / linia n / od n / od n do m |
 | `NEW` | usuń program |
-| `SAVE n` / `LOAD n` | zapisz lub wczytaj program w slocie n (0-9) na dysku |
+| `SAVE n` / `LOAD n` | zapisz lub wczytaj program w slocie n (0-9) na dysku w napędzie wybranym przez `DRIVE` (`LOAD` kończy linię) |
 | `BYE` | powrót do monitora |
 
 ## Instrukcje
 
 | instrukcja | przykład |
 |---|---|
-| `PRINT` lub `?` | `PRINT "X=";X, Y` (`;` bez odstępu, `,` do kolumny co 8 znaków, `;` na końcu bez nowej linii) |
-| `LET` (opcjonalne) | `LET A=5` lub `A=5` |
-| `IF … THEN` | `IF A>B THEN PRINT "wiecej"` lub `IF A=0 THEN 100` |
+| `PRINT` lub `?` | `PRINT "X=";X, A$` (`;` bez odstępu, `,` do kolumny co 8 znaków, `;` na końcu bez nowej linii) |
+| `LET` (opcjonalne) | `LET A=5`, `B$="tekst"`, `T(3)=7`, `N$(I)=A$` |
+| `IF … THEN` | `IF A>B THEN PRINT "wiecej"`, `IF A$="T" THEN 100` |
 | `GOTO n` / `GOSUB n` / `RETURN` | numer linii może być wyrażeniem |
 | `FOR … TO … [STEP …]` / `NEXT [v]` | `FOR I=10 TO 1 STEP -1` |
-| `INPUT` | `INPUT "Ile";N` lub `INPUT A,B` |
+| `INPUT` | `INPUT "Ile";N`, `INPUT "Imie";N$`, `INPUT A,B` |
+| `DIM` | `DIM T(100), N$(20)` (indeksy od 0 do podanej liczby) |
 | `REM` | komentarz do końca linii |
 | `END` / `STOP` | zakończenie programu |
 | `POKE adr,wartość` | zapis bajtu do pamięci |
 | `BANK n` | włącza stronę RAM n (16 KB) w okno `$8000-$BFFF` |
 | `CLS` | czyszczenie ekranu (sekwencja ANSI) |
 
+## Zmienne
+
+| rodzaj | nazwy | uwagi |
+|---|---|---|
+| liczby | `A`-`Z` | 16 bitów ze znakiem |
+| teksty | `A$`-`Z$` | do 80 znaków, dłuższe są obcinane |
+| tablice liczb | `A()`-`Z()` | `DIM A(n)`: n+1 elementów, do 16000 |
+| tablice tekstów | `A$()`-`Z$()` | `DIM A$(n)`: każdy element do 80 znaków, do 400 elementów |
+
+`A`, `A$`, `A()` i `A$()` to cztery różne zmienne. Tablica użyta bez `DIM`
+dostaje automatycznie indeksy 0-10. `DIM` istniejącej tablicy to błąd.
+`INPUT` do zmiennej tekstowej zapisuje całą wpisaną linię, z zachowaniem wielkości liter.
+
 ## Wyrażenia
 
 * **Liczby:** dziesiętne `123` lub szesnastkowe `$FF00`.
-* **Zmienne:** jednoliterowe `A`-`Z`.
-* **Operatory**, od najsilniej wiążących:
+* **Operatory liczbowe**, od najsilniej wiążących:
   1. `-` jednoargumentowy, `( )`
   2. `*`, `/`, `MOD`
   3. `+`, `-`
   4. `=`, `<>`, `<`, `>`, `<=`, `>=` (prawda = 1, fałsz = 0)
   5. `AND`, `OR` (bitowe)
-* **Funkcje:**
-  * `RND(n)`: losowa liczba od 1 do n (`RND(0)`: od 0 do 32767)
-  * `ABS(n)`
-  * `PEEK(adr)`
-  * `USR(adr)`: wywołuje procedurę maszynową spod adresu adr (`JSR`), wynik zwraca w rejestrze D
+* **Teksty:** `"stałe"`, `+` łączy teksty, a porównania (`=`, `<>`, `<`, `>`, `<=`, `>=`)
+  działają alfabetycznie według kodów ASCII, np. `IF A$<"M" AND B$<>"" THEN …`.
+
+### Funkcje
+
+| funkcja | wynik |
+|---|---|
+| `RND(n)` | losowa liczba od 1 do n (`RND(0)`: od 0 do 32767) |
+| `ABS(n)` | wartość bezwzględna |
+| `PEEK(adr)` | bajt z pamięci |
+| `USR(adr)` | wywołuje procedurę maszynową (`JSR`), zwraca rejestr D |
+| `FRE(0)` | wolna pamięć na tablice (bajty) |
+| `LEN(s$)` | długość tekstu |
+| `ASC(s$)` | kod pierwszego znaku (0 dla pustego) |
+| `VAL(s$)` | liczba zapisana w tekście (0, jeśli to nie liczba) |
+| `CHR$(n)` | znak o kodzie n |
+| `STR$(n)` | liczba jako tekst |
+| `LEFT$(s$,n)` / `RIGHT$(s$,n)` | n pierwszych / ostatnich znaków |
+| `MID$(s$,p[,n])` | n znaków od pozycji p (licząc od 1); bez n – do końca |
+
+## Dyski
+
+Maszyna ma 4 napędy (0-3). Dyski leżą w bibliotece, czyli katalogu na komputerze-hoście,
+a BASIC może nimi zarządzać. Nazwy dysków mają 1-15 znaków `A-Z 0-9 _ -`
+(wielkość liter bez znaczenia). Etykieta to dowolny opis do 31 znaków, zapisany na samym dysku.
+
+| polecenie | działanie |
+|---|---|
+| `DISKS` | lista dysków w bibliotece: nazwa, rozmiar, `[n]` = podłączony do napędu n, etykieta |
+| `DRIVES` | zawartość napędów 0-3 |
+| `MKDISK nazwa$, kb [, etykieta$]` | utwórz dysk (1-32767 KB) |
+| `RMDISK nazwa$` | usuń dysk (nie może być podłączony) |
+| `MOUNT nazwa$, n` | podłącz dysk do napędu n |
+| `UNMOUNT n` | odłącz dysk od napędu n |
+| `LABEL n, etykieta$` | zmień etykietę dysku w napędzie n |
+| `DRIVE n` | napęd używany przez `SAVE` i `LOAD` (po starcie: 0) |
+
+Przykład:
+
+```basic
+MKDISK "gry", 512, "Moje gry"
+MOUNT "gry", 1
+DRIVE 1
+SAVE 0
+DRIVES
+0: BASIC          1024 KB        MASZYNA BASIC
+1: GRY            512 KB         Moje gry
+2: (pusty)
+3: (pusty)
+```
+
+Nazwy i etykiety mogą być wyrażeniami tekstowymi, np. `MOUNT N$, D`.
+
+`SAVE n` zapisuje program w slocie n: sektory 128+64·n do 191+64·n wybranego napędu.
+Sektor nagłówka zawiera `"BP"` i długość programu. Na dysku 1 MB mieszczą się wszystkie
+10 slotów, na mniejszym tylko te, które nie wychodzą za jego koniec.
 
 ## Pamięć i banki
 
 | obszar | przeznaczenie |
 |---|---|
-| `$1000-…` | interpreter |
-| za interpreterem, do `$7FFF` | tekst programu (ok. 24 KB) |
-| `$8000-$BFFF` | okno wolne dla programu: `BANK n` włącza w nie dowolną z 32 stron RAM (przy 512 KB) |
+| `$1000-…` | interpreter i jego dane (m.in. zmienne tekstowe) |
+| za interpreterem, do `$7FFF` | program, a za nim tablice (razem ok. 19 KB) |
+| `$8000-$BFFF` | okno wolne dla programu: `BANK n` włącza w nie dowolną stronę RAM |
 
-Dzięki temu program BASIC ma dostęp do całej pamięci Maszyny przez `BANK` i `PEEK`/`POKE`:
+Przez `BANK` i `PEEK`/`POKE` program BASIC ma dostęp do całej pamięci Maszyny:
 
 ```basic
 10 FOR B=4 TO 31: BANK B: POKE $8000,B: NEXT B
@@ -79,26 +147,35 @@ Dzięki temu program BASIC ma dostęp do całej pamięci Maszyny przez `BANK` i 
 30 BANK 2
 ```
 
-Strony 0 i 1 zajmuje sam BASIC i jego program. Strona 2 to standardowa zawartość okna,
+Strony 0 i 1 zajmuje sam BASIC, program i tablice. Strona 2 to standardowa zawartość okna,
 a strona 3 leży pod ROM i I/O. Bezpiecznie można więc używać stron od 4 wzwyż.
-
-## Dysk
-
-`SAVE n` zapisuje program w slocie n: sektory 128+64·n do 191+64·n.
-Sektor nagłówka zawiera `"BP"` i długość programu. Sloty nie kolidują z samym BASIC-iem
-zapisanym od sektora 1. Domyślny dysk (1 MB) mieści wszystkie 10 slotów.
 
 ## Komunikaty błędów
 
-`?BLAD SKLADNI`, `?BRAK LINII`, `?DZIELENIE PRZEZ ZERO`, `?BRAK PAMIECI`,
-`?RETURN BEZ GOSUB`, `?NEXT BEZ FOR`, `?ZBYT GLEBOKIE ZAGNIEZDZENIE` (16 GOSUB, 8 FOR),
-`?BLAD DYSKU`, `?BRAK PROGRAMU`, `?SLOT 0-9`. W programie dochodzi do nich `W LINII n`.
+| komunikat | znaczenie |
+|---|---|
+| `?BLAD SKLADNI` | niezrozumiała instrukcja |
+| `?ZLY TYP` | tekst tam, gdzie oczekiwano liczby, lub odwrotnie |
+| `?ZLY INDEKS` | indeks tablicy poza zakresem |
+| `?TABLICA JUZ ISTNIEJE` | powtórny `DIM` |
+| `?ZA DLUGI TEKST` | wynik tekstowy dłuższy niż 255 znaków lub brak miejsca na teksty tymczasowe |
+| `?BRAK LINII`, `?RETURN BEZ GOSUB`, `?NEXT BEZ FOR` | błędy przebiegu programu |
+| `?ZBYT GLEBOKIE ZAGNIEZDZENIE` | ponad 16 `GOSUB` lub 8 `FOR` |
+| `?DZIELENIE PRZEZ ZERO`, `?BRAK PAMIECI` | błędy obliczeń i pamięci |
+| `?NIE MA TAKIEGO DYSKU`, `?DYSK JUZ ISTNIEJE`, `?DYSK JEST PODLACZONY` | operacje na bibliotece |
+| `?ZLA NAZWA LUB ROZMIAR`, `?NAPED PUSTY`, `?NAPED 0-3` | niepoprawne argumenty |
+| `?BRAK BIBLIOTEKI DYSKOW` | platforma nie ma biblioteki (np. sam obraz w pamięci) |
+| `?BLAD DYSKU`, `?BRAK PROGRAMU`, `?SLOT 0-9`, `?SLOT POZA DYSKIEM` | `SAVE`/`LOAD` |
+
+W programie do komunikatu dochodzi `W LINII n`.
 
 ## Ograniczenia
 
-Brak zmiennych tekstowych, tablic i liczb zmiennoprzecinkowych. Linia ma maksymalnie
-78 znaków. Program jest przechowywany jako tekst (bez tokenizacji), co upraszcza
-interpreter kosztem prędkości.
+* Brak liczb zmiennoprzecinkowych.
+* Tablice są jednowymiarowe.
+* Linia ma maksymalnie 78 znaków.
+* Program jest przechowywany jako tekst (bez tokenizacji), co upraszcza interpreter kosztem prędkości.
+* Znaki wpisane z wyprzedzeniem w chwili `BYE` (już przejęte przez BASIC) nie trafiają do monitora.
 
 ## Przykład
 
