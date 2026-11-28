@@ -1,0 +1,20 @@
+; Adresy API monitora ROM (tablica skokow od $F000)
+WARM    EQU $F000       ; powrot do monitora
+GETC    EQU $F003       ; czekaj na znak -> A
+PUTC    EQU $F006       ; wyslij znak z A
+PUTS    EQU $F009       ; wypisz napis z X (zakonczony 0)
+PUTHEX  EQU $F00C       ; wypisz A szesnastkowo
+CRLF    EQU $F00F       ; nowa linia
+CHKC    EQU $F012       ; C=1 i A=znak, jesli jakis czeka
+DREAD   EQU $F015       ; czytaj sektor: D=LBA, X=adres; C=1 blad
+DWRITE  EQU $F018       ; zapisz sektor: D=LBA, X=adres; C=1 blad
+GETLINE EQU $F01B       ; czytaj linie: X=bufor, B=maks -> B=dlugosc
+PUTHEX4 EQU $F01E       ; wypisz D szesnastkowo
+
+; Rejestry I/O
+SYSCTL  EQU $FF00
+EXITREG EQU $FF01
+RAMPGS  EQU $FF03
+MMU     EQU $FF08       ; MMU+0..3 = strona dla okien $0000/$4000/$8000/$C000
+TIMER   EQU $FF30
+TICKS   EQU $FF31

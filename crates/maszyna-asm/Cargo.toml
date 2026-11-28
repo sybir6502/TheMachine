@@ -1,0 +1,8 @@
+[package]
+name = "maszyna-asm"
+description = "Prosty dwuprzebiegowy assembler 6809 dla Maszyny"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

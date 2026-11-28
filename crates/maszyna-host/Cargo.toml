@@ -1,0 +1,18 @@
+[package]
+name = "maszyna-host"
+description = "Uruchomienie Maszyny na komputerze (Linux/Ubuntu): terminal, obraz dysku, narzedzia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "maszyna"
+path = "src/main.rs"
+
+[dependencies]
+maszyna-core = { path = "../maszyna-core" }
+maszyna-asm = { path = "../maszyna-asm" }
+crossterm = "0.28"
+
+[build-dependencies]
+maszyna-asm = { path = "../maszyna-asm" }

@@ -1,0 +1,245 @@
+//! Maszyna: CPU + pamięć z MMU (banki 16 KB) + ROM + urządzenia.
+//!
+//! ## Mapa pamięci (przestrzeń CPU 64 KB)
+//!
+//! ```text
+//! $0000-$3FFF  okno 0  -> strona fizyczna wg MMU[0] (po resecie 0)
+//! $4000-$7FFF  okno 1  -> strona wg MMU[1]         (po resecie 1)
+//! $8000-$BFFF  okno 2  -> strona wg MMU[2]         (po resecie 2)
+//! $C000-$FFFF  okno 3  -> strona wg MMU[3]         (po resecie 3)
+//! $F000-$FFFF  ROM (4 KB), gdy SYSCTL.b0 = 1 (zapis trafia do RAM pod spodem)
+//! $FF00-$FF7F  urządzenia wejścia/wyjścia (zawsze)
+//! ```
+//!
+//! RAM fizyczny dzieli się na strony 16 KB; 512 KB = 32 strony, 256 KB = 16 stron.
+//!
+//! ## Rejestry wejścia/wyjścia
+//!
+//! ```text
+//! $FF00 SYSCTL  R/W  b0 = ROM włączony
+//! $FF01 EXIT    W    zatrzymanie emulatora z kodem wyjścia (dla hosta/testów)
+//! $FF02 ID      R    'M' (identyfikator Maszyny)
+//! $FF03 PAGES   R    liczba stron RAM (16 KB każda; 0 = 256 stron)
+//! $FF08-$FF0B   R/W  MMU: numer strony fizycznej dla okien 0-3
+//! $FF10-$FF12        terminal (patrz devices::terminal)
+//! $FF20-$FF29        dysk     (patrz devices::disk)
+//! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
+//! ```
+
+use crate::bus::Bus;
+use crate::cpu::Cpu;
+use crate::devices::disk::{DiskAction, DiskController};
+use crate::devices::terminal::TerminalPort;
+use crate::devices::timer::Timer;
+use crate::devices::{BlockDevice, Terminal, SECTOR_SIZE};
+
+pub const PAGE_SIZE: usize = 0x4000;
+pub const IO_BASE: u16 = 0xFF00;
+pub const IO_END: u16 = 0xFF7F;
+pub const ROM_BASE: u16 = 0xF000;
+pub const ROM_SIZE: usize = 0x1000;
+pub const MACHINE_ID: u8 = b'M';
+
+/// Co kilka cykli sprawdzać wejście terminala (dla przerwań).
+const TERM_POLL_CYCLES: u32 = 2000;
+
+/// Wszystko poza CPU: pamięć, MMU i urządzenia. Implementuje [`Bus`].
+pub struct System<'a, T: Terminal, D: BlockDevice> {
+    ram: &'a mut [u8],
+    rom: &'a [u8],
+    pages: usize,
+    pub mmu: [u8; 4],
+    pub rom_enabled: bool,
+    pub terminal: TerminalPort<T>,
+    pub disk: DiskController<D>,
+    pub timer: Timer,
+    pub exit_code: Option<u8>,
+    poll_acc: u32,
+}
+
+impl<'a, T: Terminal, D: BlockDevice> System<'a, T, D> {
+    /// Tłumaczy adres CPU na indeks w fizycznym RAM.
+    #[inline]
+    pub fn phys(&self, addr: u16) -> usize {
+        let slot = (addr >> 14) as usize;
+        let page = self.mmu[slot] as usize % self.pages;
+        page * PAGE_SIZE + (addr as usize & (PAGE_SIZE - 1))
+    }
+
+    /// Bezpośredni dostęp do fizycznego RAM (debugowanie, ładowanie programów).
+    pub fn ram(&mut self) -> &mut [u8] {
+        self.ram
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
+    fn reset(&mut self) {
+        self.mmu = [0, 1, 2, 3];
+        self.rom_enabled = true;
+        self.exit_code = None;
+        self.terminal.reset();
+        self.disk.reset();
+        self.timer.reset();
+    }
+
+    pub fn irq(&self) -> bool {
+        self.terminal.irq() || self.timer.irq()
+    }
+
+    fn tick(&mut self, cycles: u32) {
+        self.timer.tick(cycles);
+        self.poll_acc += cycles;
+        if self.poll_acc >= TERM_POLL_CYCLES {
+            self.poll_acc = 0;
+            self.terminal.poll();
+        }
+    }
+
+    fn io_read(&mut self, addr: u16) -> u8 {
+        let off = (addr & 0x7F) as u8;
+        match off {
+            0x00 => self.rom_enabled as u8,
+            0x02 => MACHINE_ID,
+            0x03 => self.pages as u8,
+            0x08..=0x0B => self.mmu[(off - 8) as usize],
+            0x10..=0x1F => self.terminal.read(off - 0x10),
+            0x20..=0x2F => self.disk.read(off - 0x20),
+            0x30..=0x3F => self.timer.read(off - 0x30),
+            _ => 0xFF,
+        }
+    }
+
+    fn io_write(&mut self, addr: u16, val: u8) {
+        let off = (addr & 0x7F) as u8;
+        match off {
+            0x00 => self.rom_enabled = val & 1 != 0,
+            0x01 => self.exit_code = Some(val),
+            0x08..=0x0B => self.mmu[(off - 8) as usize] = val,
+            0x10..=0x1F => self.terminal.write(off - 0x10, val),
+            0x20..=0x2F => match self.disk.write(off - 0x20, val) {
+                DiskAction::None => {}
+                DiskAction::DmaToMemory => {
+                    let base = self.disk.dma;
+                    for i in 0..SECTOR_SIZE {
+                        let p = self.phys(base.wrapping_add(i as u16));
+                        self.ram[p] = self.disk.buf[i];
+                    }
+                    self.disk.advance_dma();
+                }
+                DiskAction::DmaFromMemory => {
+                    let base = self.disk.dma;
+                    for i in 0..SECTOR_SIZE {
+                        let p = self.phys(base.wrapping_add(i as u16));
+                        self.disk.buf[i] = self.ram[p];
+                    }
+                    self.disk.complete_write_dma();
+                    if self.disk.read(0) & 0x40 == 0 {
+                        self.disk.advance_dma();
+                    }
+                }
+            },
+            0x30..=0x3F => self.timer.write(off - 0x30, val),
+            _ => {}
+        }
+    }
+}
+
+impl<T: Terminal, D: BlockDevice> Bus for System<'_, T, D> {
+    #[inline]
+    fn read(&mut self, addr: u16) -> u8 {
+        if (IO_BASE..=IO_END).contains(&addr) {
+            return self.io_read(addr);
+        }
+        if self.rom_enabled && addr >= ROM_BASE {
+            let off = (addr - ROM_BASE) as usize;
+            return self.rom.get(off).copied().unwrap_or(0xFF);
+        }
+        self.ram[self.phys(addr)]
+    }
+
+    #[inline]
+    fn write(&mut self, addr: u16, val: u8) {
+        if (IO_BASE..=IO_END).contains(&addr) {
+            self.io_write(addr, val);
+            return;
+        }
+        let p = self.phys(addr);
+        self.ram[p] = val;
+    }
+}
+
+/// Powód zatrzymania pętli [`Machine::run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// Wykorzystano przydział cykli.
+    Budget,
+    /// Program zapisał rejestr EXIT.
+    Exit(u8),
+    /// Nieprawidłowy kod operacji.
+    IllegalOpcode { pc: u16, opcode: u16 },
+}
+
+pub struct Machine<'a, T: Terminal, D: BlockDevice> {
+    pub cpu: Cpu,
+    pub sys: System<'a, T, D>,
+}
+
+impl<'a, T: Terminal, D: BlockDevice> Machine<'a, T, D> {
+    /// `ram` – co najmniej 64 KB (4 strony), wielokrotność 16 KB;
+    /// `rom` – do 4 KB, odwzorowany od $F000;
+    /// `clock_hz` – nominalne taktowanie (dla zegara 50 Hz).
+    pub fn new(ram: &'a mut [u8], rom: &'a [u8], terminal: T, disk: D, clock_hz: u32) -> Self {
+        assert!(ram.len() >= 4 * PAGE_SIZE && ram.len().is_multiple_of(PAGE_SIZE), "RAM: min. 64 KB, wielokrotność 16 KB");
+        assert!(ram.len() <= 256 * PAGE_SIZE, "RAM: maks. 4 MB");
+        assert!(rom.len() <= ROM_SIZE, "ROM: maks. 4 KB");
+        let pages = ram.len() / PAGE_SIZE;
+        let mut m = Machine {
+            cpu: Cpu::new(),
+            sys: System {
+                ram,
+                rom,
+                pages,
+                mmu: [0, 1, 2, 3],
+                rom_enabled: true,
+                terminal: TerminalPort::new(terminal),
+                disk: DiskController::new(disk),
+                timer: Timer::new(clock_hz),
+                exit_code: None,
+                poll_acc: 0,
+            },
+        };
+        m.reset();
+        m
+    }
+
+    pub fn reset(&mut self) {
+        self.sys.reset();
+        self.cpu.reset(&mut self.sys);
+    }
+
+    /// Jeden rozkaz. Zwraca liczbę cykli.
+    #[inline]
+    pub fn step(&mut self) -> u32 {
+        let c = self.cpu.step(&mut self.sys);
+        self.sys.tick(c);
+        self.cpu.set_irq(self.sys.irq());
+        c
+    }
+
+    /// Wykonuje rozkazy, aż zużyje około `cycles` cykli lub nastąpi zatrzymanie.
+    pub fn run(&mut self, cycles: u64) -> StopReason {
+        let target = self.cpu.cycles + cycles;
+        while self.cpu.cycles < target {
+            self.step();
+            if let Some(code) = self.sys.exit_code {
+                return StopReason::Exit(code);
+            }
+            if let crate::cpu::CpuState::Halted { pc, opcode } = self.cpu.state {
+                return StopReason::IllegalOpcode { pc, opcode };
+            }
+        }
+        StopReason::Budget
+    }
+}

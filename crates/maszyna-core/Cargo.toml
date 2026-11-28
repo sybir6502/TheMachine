@@ -1,0 +1,11 @@
+[package]
+name = "maszyna-core"
+description = "Rdzen Maszyny: emulator CPU 6809, MMU z bankami pamieci i urzadzenia (no_std)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+maszyna-asm = { path = "../maszyna-asm" }
