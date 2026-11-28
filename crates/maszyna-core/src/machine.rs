@@ -25,6 +25,7 @@
 //! $FF20-$FF2B        dysk, 4 napędy (patrz devices::disk)
 //! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
 //! $FF40-$FF4C        karta graficzna (patrz devices::video)
+//! $FF60-$FF61        dźwięk zgodny z AY-3-8912: numer rejestru, wartość (patrz devices::sound)
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
 //! ```
 
@@ -32,6 +33,7 @@ use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
 use crate::devices::terminal::TerminalPort;
+use crate::devices::sound::Psg;
 use crate::devices::timer::Timer;
 use crate::devices::video::{Video, WIDTH};
 use crate::devices::{DiskRecord, Storage, Terminal, RECORD_SIZE, SECTOR_SIZE};
@@ -57,6 +59,7 @@ pub struct System<'a, T: Terminal, D: Storage> {
     pub disk: DiskController<D>,
     pub timer: Timer,
     pub video: Video,
+    pub sound: Psg,
     /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
     /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
     pub keys: u8,
@@ -101,6 +104,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.disk.reset();
         self.timer.reset();
         self.video.reset();
+        self.sound.reset();
     }
 
     pub fn irq(&self) -> bool {
@@ -110,6 +114,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
     fn tick(&mut self, cycles: u32) {
         self.timer.tick(cycles);
         self.video.tick(cycles);
+        self.sound.tick(cycles);
         self.poll_acc += cycles;
         if self.poll_acc >= TERM_POLL_CYCLES {
             self.poll_acc = 0;
@@ -129,6 +134,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x30..=0x3F => self.timer.read(off - 0x30),
             0x40..=0x4F => self.video.read(off - 0x40),
             0x50 => self.keys,
+            0x60..=0x6F => self.sound.read(off - 0x60),
             _ => 0xFF,
         }
     }
@@ -179,6 +185,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             },
             0x30..=0x3F => self.timer.write(off - 0x30, val),
             0x40..=0x4F => self.video.write(off - 0x40, val),
+            0x60..=0x6F => self.sound.write(off - 0x60, val),
             _ => {}
         }
     }
@@ -245,6 +252,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 disk: DiskController::new(disk),
                 timer: Timer::new(clock_hz),
                 video: Video::new(clock_hz),
+                sound: Psg::new(clock_hz),
                 keys: 0,
                 exit_code: None,
                 poll_acc: 0,

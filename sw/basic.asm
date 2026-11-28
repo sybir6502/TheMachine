@@ -55,6 +55,7 @@ COLD    LDS #STACKT
         CLR CURDRV
         CLR HCNT
         CLR HISTON
+        JSR SNDOFF      ; cisza
         CLR SCRMODE     ; obraz wylaczony, kolory domyslne
         CLR VMODE
         LDA #$1F        ; tekst: bialy na granatowym
@@ -64,7 +65,10 @@ COLD    LDS #STACKT
         JSR DONEW
         JSR SHOWFREE
 READY   LDS #STACKT
-        CLR CURLN
+        LDX CURLN       ; koniec programu (END, blad, Ctrl+C): cisza
+        BEQ RDY1
+        JSR SNDOFF
+RDY1    CLR CURLN
         CLR CURLN+1
         LDX #MOK
         JSR PUTSX
@@ -537,6 +541,7 @@ S_NEW   JSR DONEW
 S_BYE   LDA #2          ; standardowe mapowanie okna 2
         STA SLOT2
         CLR DSEL        ; monitor uzywa napedu 0
+        JSR SNDOFF
         JMP WARM
 
 ; SAVE n - zapis programu w slocie n na dysku
@@ -2348,6 +2353,105 @@ MASK2   FCB $C0,$30,$0C,$03
 CBYTE2  FCB $00,$55,$AA,$FF
 
 ; =====================================================================
+;  Dzwiek (uklad zgodny z AY-3-8912, rejestry PSGSEL/PSGDAT)
+; =====================================================================
+; PSGW: rejestr A = wartosc B
+PSGW    STA PSGSEL
+        STB PSGDAT
+        RTS
+
+; SNDOFF: cisza - glosnosci 0, mikser wylaczony
+SNDOFF  PSHS D
+        LDA #8
+        CLRB
+        JSR PSGW
+        INCA
+        JSR PSGW
+        INCA
+        JSR PSGW
+        LDA #7
+        LDB #$3F
+        JSR PSGW
+        PULS D,PC
+
+; PSG rejestr, wartosc
+S_PSG   JSR EXPR
+        CMPD #15
+        LBHI ERRIDX
+        PSHS B
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        PULS A
+        JSR PSGW
+        JMP NEXTST
+
+; SOUND kanal, okres, glosnosc
+;  kanal 0-2 (A, B, C), okres 0-4095 (czestotliwosc = 125000/okres Hz,
+;  0 = ton wylaczony), glosnosc 0-15 lub 16 = wedlug obwiedni (ENVELOPE)
+S_SOUND JSR EXPR
+        CMPD #2
+        LBHI ERRIDX
+        STB SNDCH
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        STD SNDPER
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        CMPD #16
+        LBHI ERRIDX
+        LDA SNDCH       ; glosnosc
+        ADDA #8
+        JSR PSGW
+        LDA SNDCH       ; okres tonu
+        ASLA
+        LDB SNDPER+1
+        JSR PSGW
+        INCA
+        LDB SNDPER
+        ANDB #15
+        JSR PSGW
+        LDX #CHBIT      ; mikser: ton kanalu wlaczony lub wylaczony
+        LDA SNDCH
+        LDA A,X
+        STA SNDMSK
+        LDA #7
+        STA PSGSEL
+        LDB PSGDAT
+        ORB SNDMSK
+        LDX SNDPER
+        BEQ SND1
+        COM SNDMSK
+        ANDB SNDMSK
+SND1    LDA #7
+        JSR PSGW
+        JMP NEXTST
+
+CHBIT   FCB 1,2,4
+
+; ENVELOPE ksztalt, okres - obwiednia glosnosci (ksztalt 0-15, okres 0-65535)
+;  dla kanalow z glosnoscia 16; czas jednego przebiegu = okres*256/2000000 s
+S_ENV   JSR EXPR
+        CMPD #15
+        LBHI ERRIDX
+        STB SNDCH
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        PSHS A
+        LDA #11
+        JSR PSGW
+        PULS B
+        LDA #12
+        JSR PSGW
+        LDA #13         ; zapis ksztaltu uruchamia obwiednie
+        LDB SNDCH
+        JSR PSGW
+        JMP NEXTST
+
+; =====================================================================
 ;  Wyjscie
 ; =====================================================================
 OUTCH   TST TOSTR
@@ -2631,6 +2735,15 @@ STMTAB  FCC "PRINT"
         FCC "VSYNC"
         FCB 0
         FDB S_VSYNC
+        FCC "SOUND"
+        FCB 0
+        FDB S_SOUND
+        FCC "ENVELOPE"
+        FCB 0
+        FDB S_ENV
+        FCC "PSG"
+        FCB 0
+        FDB S_PSG
         FCB 0
 
 FUNTAB  FCC "RND"
@@ -2810,6 +2923,9 @@ FSTACK  RMB 10*8        ; FOR: 8 poziomow
 FSTEND  EQU *
 CURDRV  RMB 1           ; naped dla SAVE/LOAD
 SCRMODE RMB 1           ; tryb obrazu (kopia VMODE)
+SNDCH   RMB 1           ; SOUND/ENVELOPE: kanal lub ksztalt
+SNDPER  RMB 2           ; SOUND: okres
+SNDMSK  RMB 1
 VSAVE   RMB 1           ; mapowanie okna 2 sprzed VMAP
 CROW    RMB 1           ; kursor tekstu na ekranie
 CCOL    RMB 1

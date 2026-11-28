@@ -35,3 +35,5 @@ VCURX   EQU $FF4A       ; wideo: kursor - kolumna
 VCURY   EQU $FF4B       ; wideo: kursor - wiersz
 VCURON  EQU $FF4C       ; wideo: b0 = kursor widoczny
 KEYS    EQU $FF50       ; stan klawiszy: b0 lewo, b1 prawo, b2 gora, b3 dol, b4 spacja
+PSGSEL  EQU $FF60       ; dzwiek (AY-3-8912): numer rejestru 0-15
+PSGDAT  EQU $FF61       ; dzwiek: wartosc wybranego rejestru

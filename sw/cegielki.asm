@@ -10,8 +10,11 @@
 ;  stanu klawiszy KEYS ($FF50), wiec jest plynny; w terminalu kazde
 ;  nacisniecie strzalki przesuwa paletke o kilka punktow.
 ;
+;  Dzwiek (uklad zgodny z AY-3-8912): odbicia od scian i paletki,
+;  rozbite cegly (wyzej - wyzszy ton), utrata pilki, nowy poziom.
+;
 ;  Start: maszyna disk create cegielki --boot sw/cegielki.asm
-;         maszyna run --disk cegielki --video   ->  w monitorze: B
+;         maszyna run --disk cegielki --video --sound   ->  w monitorze: B
 ; =====================================================================
         INCLUDE "rom.inc"
 
@@ -62,6 +65,7 @@ START   LDA SLOT2
         CLR ESCST
         CLR JOYSEEN
         CLR OLDJOY
+        JSR SNDINIT
 
 TITLE   JSR SHOWTIT
 TT1     JSR WAITFR
@@ -106,11 +110,13 @@ GL2     JSR MOVBALL
         BCS LOST
         TST BRLEFT
         BNE GLOOP
+        JSR SFXLVL
         INC LEVEL       ; plansza oczyszczona
         JSR NEWLEVEL
         BRA GLOOP
 
-LOST    DEC LIVES
+LOST    JSR SFXLOST
+        DEC LIVES
         JSR DRAWHUD
         LDA LIVES
         BEQ GAMEOVR
@@ -131,7 +137,8 @@ GO2     JSR WAITFR
         BEQ GO2
         LBRA NEWGAME
 
-QUIT    CLR VMODE       ; obraz wylaczony, mapowanie jak przed gra
+QUIT    JSR SNDOFF
+        CLR VMODE       ; obraz wylaczony, mapowanie jak przed gra
         CLR VBORDER
         LDA OLDSLOT
         STA SLOT2
@@ -303,6 +310,7 @@ MOVBALL JSR BALLOFF
         BRA MB1A
 MB1     LDA #MINX
 MB1A    NEG DX
+        JSR SFXWALL
 MB2     STA NX
         LDA BY          ; --- y ---
         ADDA DY
@@ -310,6 +318,7 @@ MB2     STA NX
         BHS MB3
         LDA #MINY       ; gorna sciana
         NEG DY
+        JSR SFXWALL
 MB3     STA NY
         LDA NX          ; --- cegly: naroznik pilki od strony ruchu ---
         TST DX
@@ -351,6 +360,7 @@ MB6B    LDX #ZONEDX
         LDA B,X
         STA DX
         NEG DY
+        JSR SFXPAD
         LDA #PADY-2
         STA NY
         BRA MB8
@@ -368,6 +378,111 @@ MB8     LDA NX
         RTS
 
 ZONEDX  FCB -2,-1,1,2
+
+; =====================================================================
+;  Dzwiek
+;  Efekt: ton (lub szum) na jednym kanale, glosnosc z obwiedni \___
+;  (sama wygasa). Pozostale kanaly sa wtedy wyciszane, bo obwiednia jest
+;  wspolna dla wszystkich kanalow. Procedury SFX* zachowuja rejestry.
+; =====================================================================
+; PSGW: rejestr A = wartosc B
+PSGW    STA PSGSEL
+        STB PSGDAT
+        RTS
+
+; SNDINIT: tony A i B, szum na kanale C, wszystko wyciszone
+SNDINIT LDA #7
+        LDB #%00011100  ; ton A, ton B, szum C
+        BSR PSGW
+        LDA #6
+        LDB #12         ; okres szumu
+        BSR PSGW
+; SNDOFF: cisza
+SNDOFF  PSHS D
+        LDA #8
+        CLRB
+        BSR PSGW
+        INCA
+        BSR PSGW
+        INCA
+        BSR PSGW
+        PULS D,PC
+
+; SFX: kanal FXCH, okres tonu FXPER, czas obwiedni FXLEN (starszy bajt okresu)
+SFX     BSR SNDOFF
+        LDA FXCH
+        ASLA
+        LDB FXPER+1
+        BSR PSGW
+        INCA
+        LDB FXPER
+        BSR PSGW
+        LDA #11
+        CLRB
+        BSR PSGW
+        INCA
+        LDB FXLEN
+        BSR PSGW
+        LDA #13         ; obwiednia \___ od poczatku
+        CLRB
+        BSR PSGW
+        LDA FXCH        ; glosnosc z obwiedni
+        ADDA #8
+        LDB #16
+        BRA PSGW
+
+; FXSET: X -> kanal, okres (2 B), czas -> FXCH, FXPER, FXLEN
+FXSET   LDA ,X+
+        STA FXCH
+        LDD ,X++
+        STD FXPER
+        LDA ,X
+        STA FXLEN
+        RTS
+
+SFXWALL PSHS D,X
+        LDX #FXWALL
+        BRA SFXGO
+SFXPAD  PSHS D,X
+        LDX #FXPAD
+        BRA SFXGO
+SFXLOST PSHS D,X
+        LDX #FXLOST
+        BRA SFXGO
+SFXLVL  PSHS D,X
+        LDX #FXLVL
+SFXGO   BSR FXSET
+        BSR SFX
+        PULS D,X,PC
+
+; SFXBRK: rozbita cegla - wyzszy rzad, wyzszy ton
+SFXBRK  PSHS D,X
+        LDX #FXBRK
+        BSR FXSET
+        LDA HROW        ; okres = 60 + 20*rzad (rzad 0 u gory = najwyzszy ton)
+        LDB #20
+        MUL
+        ADDD #60
+        STD FXPER
+        BSR SFX
+        PULS D,X,PC
+
+;          kanal, okres, czas
+FXWALL  FCB 0
+        FDB 500
+        FCB 1
+FXPAD   FCB 0
+        FDB 250
+        FCB 2
+FXBRK   FCB 1
+        FDB 100
+        FCB 2
+FXLOST  FCB 2
+        FDB 0
+        FCB 24
+FXLVL   FCB 1
+        FDB 70
+        FCB 12
 
 ; =====================================================================
 ;  Cegly
@@ -411,6 +526,7 @@ HT2     CMPA #BRW
         BEQ HTNO
         CLR ,X          ; cegla rozbita
         DEC BRLEFT
+        JSR SFXBRK
         LDA #0
         JSR SETCOL
         LDA HROW
@@ -946,4 +1062,7 @@ NUMSTR  RMB 6
 TATR    RMB 1
 TCOL    RMB 1
 TROW    RMB 1
+FXCH    RMB 1
+FXPER   RMB 2
+FXLEN   RMB 1
         END START

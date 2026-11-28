@@ -179,6 +179,40 @@ Przykład (`sw/grafika.bas`):
 
 ![Tryb 3: 160×200, 16 kolorów](img/tryb3.png)
 
+## Dźwięk
+
+Maszyna ma generator dźwięku zgodny z AY-3-8912: 3 kanały tonowe (0 = A, 1 = B, 2 = C),
+szum i obwiednię głośności. Dźwięk słychać po uruchomieniu z opcją `--sound`
+(`maszyna run --disk basic --video --sound`); `--wav PLIK` nagrywa go do pliku.
+
+| instrukcja | działanie |
+|---|---|
+| `SOUND kanał, okres, głośność` | ton na kanale 0-2; częstotliwość = 125000 / okres Hz (okres 1-4095, 0 wyłącza ton); głośność 0-15 albo 16 = według obwiedni |
+| `ENVELOPE kształt, okres` | obwiednia głośności dla kanałów z głośnością 16; kształt 0-15 jak w AY, jeden przebieg trwa okres × 256 / 2 000 000 s |
+| `PSG rejestr, wartość` | bezpośredni zapis rejestru układu (0-15), np. szum: `PSG 6,okres` i mikser `PSG 7,…` |
+
+Po zakończeniu programu (`END`, błąd, Ctrl+C) BASIC wycisza wszystkie kanały.
+
+| nuta | okres | | nuta | okres |
+|---|---|---|---|---|
+| c1 (262 Hz) | 478 | | g1 (392 Hz) | 319 |
+| d1 (294 Hz) | 426 | | a1 (440 Hz) | 284 |
+| e1 (330 Hz) | 379 | | h1 (494 Hz) | 253 |
+| f1 (349 Hz) | 358 | | c2 (523 Hz) | 239 |
+
+Najczęstsze kształty obwiedni: 0 – jednorazowe wygasanie, 13 – narastanie i utrzymanie
+pełnej głośności, 8 – powtarzane wygasanie (piła), 14 – powtarzane narastanie i wygasanie
+(trójkąt), 12 – powtarzane narastanie.
+
+Przykład – gama c-dur z wygasającymi dźwiękami (`sw/gama.bas`):
+
+```basic
+10 DIM P(7):P(0)=478:P(1)=426:P(2)=379:P(3)=358
+20 P(4)=319:P(5)=284:P(6)=253:P(7)=239
+30 FOR N=0 TO 7:ENVELOPE 0,1500:SOUND 0,P(N),16
+40 FOR T=1 TO 12:VSYNC:NEXT T:NEXT N
+```
+
 ## Pamięć i banki
 
 | obszar | przeznaczenie |

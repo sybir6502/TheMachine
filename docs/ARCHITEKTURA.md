@@ -13,7 +13,8 @@
 │                                  ├─ TerminalPort<T>   ($FF10)                     │
 │                                  ├─ DiskController<S> ($FF20, 4 napędy, DMA)      │
 │                                  ├─ Timer 50 Hz       ($FF30)                     │
-│                                  └─ Video             ($FF40, obraz w stronie RAM)│
+│                                  ├─ Video             ($FF40, obraz w stronie RAM)│
+│                                  └─ Psg (AY-3-8912)   ($FF60, próbki dla platformy)│
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -63,6 +64,8 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF30` | R/W | zegar: zapis b0 = IRQ włączone; odczyt b7 = tyknięcie (odczyt kasuje) |
 | `$FF31` | R | zegar: licznik tyknięć mod 256 |
 | `$FF40-$FF4C` | | karta graficzna, patrz niżej |
+| `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
+| `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |
 | `$FF50` | R | stan klawiszy do gier: b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja (1 = wciśnięty teraz) |
 
 Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
@@ -129,6 +132,34 @@ Platforma wyświetla obraz przez `System::render_line(y, &mut [u8; 320])`, któr
 numery kolorów jednej linii. Na PC tak buduje się klatkę okna (`maszyna run --video`,
 biblioteka minifb) i zrzut PNG (`--png PLIK`). Na Pico 2 ta sama funkcja może karmić
 wyjście HDMI linia po linii, np. na drugim rdzeniu, bez kopii całego obrazu.
+
+### Dźwięk
+
+Generator zgodny z AY-3-8912: 3 kanały tonowe, szum (17-bitowy rejestr przesuwny),
+obwiednia z 16 kształtami i mikser, z tymi samymi 16 rejestrami co oryginał.
+Program wybiera rejestr pod `$FF60` i zapisuje lub czyta go pod `$FF61`.
+
+| rejestr | znaczenie |
+|---|---|
+| 0-1, 2-3, 4-5 | okres tonu kanałów A, B, C (12 bitów; młodszy bajt, potem b0-3 starszego) |
+| 6 | okres szumu (5 bitów) |
+| 7 | mikser: b0-2 ton A/B/C wyłączony, b3-5 szum A/B/C wyłączony (1 = wyłączony) |
+| 8-10 | głośność A, B, C: b0-3 poziom, b4 = według obwiedni |
+| 11-12 | okres obwiedni (16 bitów) |
+| 13 | kształt obwiedni; zapis uruchamia ją od początku |
+| 14-15 | porty wejścia/wyjścia (tylko pamiętają wartość) |
+
+Układ taktuje zegar Maszyny (2 MHz), więc ton ma częstotliwość 125 000 / okres Hz.
+Głośność ma 16 poziomów co ok. 3 dB. Jak w oryginale, kanał z wyłączonym tonem
+i szumem daje stałe napięcie; filtr górnoprzepustowy na wyjściu usuwa składową stałą.
+
+Rdzeń liczy próbki sam, w rytmie emulowanego czasu, a zapis rejestru działa
+od właściwej próbki. Platforma ustawia częstotliwość próbkowania
+(`sys.sound.set_sample_rate`; 0 = wyłączony, bez kosztu) i odbiera próbki
+(`sys.sound.read_samples`). Na PC `run --sound` wysyła je do `pacat`, `pw-cat`
+lub `aplay`, bez zależności od bibliotek ALSA przy kompilacji, a `--wav PLIK`
+nagrywa je do pliku. Na Pico 2 te same próbki mogą trafić do PWM lub
+przetwornika I²S.
 
 ### Stan klawiszy
 

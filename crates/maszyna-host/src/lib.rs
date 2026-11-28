@@ -1,6 +1,7 @@
 //! Elementy Maszyny specyficzne dla komputera-hosta (Linux/Ubuntu):
 //! ROM monitora, dysk w pliku obrazu, terminal na stdin/stdout.
 
+pub mod audio;
 pub mod disk;
 pub mod term;
 pub mod video;

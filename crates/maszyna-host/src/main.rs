@@ -2,6 +2,7 @@
 
 use maszyna_core::{Machine, StopReason, Storage, SECTOR_SIZE};
 use maszyna_host::disk::{boot_image, error_text, normalize_name, store_label, DiskLibrary, MAX_DISK_KB};
+use maszyna_host::audio::{Player, WavWriter, SAMPLE_RATE};
 use maszyna_host::term::ConsoleTerminal;
 use maszyna_host::video::{render_frame, save_png, VideoWindow, FRAME_H, FRAME_W};
 use maszyna_host::{DEFAULT_CLOCK_HZ, MONITOR_ROM};
@@ -24,6 +25,8 @@ UŻYCIE:
       --video                      okno z obrazem karty graficznej
       --scale N                    powiększenie okna (domyślnie 3)
       --png PLIK                   po zakończeniu zapisz ostatnią klatkę obrazu do PNG
+      --sound                      dźwięk (przez pacat, pw-cat lub aplay)
+      --wav PLIK                   zapisz dźwięk do pliku WAV
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
@@ -121,8 +124,10 @@ fn parse_num(s: &str) -> Result<u32, String> {
 }
 
 fn cmd_run(args: &[String]) -> Result<u8, String> {
-    let o = Opts::parse(args, &["--trace", "--video"]);
-    o.check(&["--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png"])?;
+    let o = Opts::parse(args, &["--trace", "--video", "--sound"]);
+    o.check(&[
+        "--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png", "--sound", "--wav",
+    ])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
         return Err("--ram: od 64 do 4096 KB, wielokrotność 16".into());
@@ -167,6 +172,22 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         None
     };
     let png_out = o.get(&["--png"])?.map(PathBuf::from);
+    let mut player = if o.flag("--sound") {
+        match Player::start() {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprint!("uwaga: {e}\r\n");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut wav = match o.get(&["--wav"])? {
+        Some(p) => Some(WavWriter::create(Path::new(p)).map_err(|e| format!("{p}: {e}"))?),
+        None => None,
+    };
+    let mut samples = vec![0i16; 4096];
     let mut last_frame = Instant::now();
     let interactive = term.is_interactive();
     if interactive {
@@ -174,6 +195,9 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
 
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
+    if player.is_some() || wav.is_some() {
+        m.sys.sound.set_sample_rate(SAMPLE_RATE);
+    }
     let trace = o.flag("--trace");
     // porcja 10 ms czasu emulowanego
     let slice = (clock_hz / 100) as u64;
@@ -187,6 +211,18 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
         if m.sys.terminal.host.flush() {
             last_activity = Instant::now();
+        }
+        loop {
+            let n = m.sys.sound.read_samples(&mut samples);
+            if n == 0 {
+                break;
+            }
+            if let Some(p) = player.as_mut() {
+                p.play(&samples[..n]);
+            }
+            if let Some(w) = wav.as_mut() {
+                w.write(&samples[..n]).map_err(|e| e.to_string())?;
+            }
         }
         match r {
             StopReason::Budget => {}
@@ -223,6 +259,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         save_png(p, &frame, FRAME_W, FRAME_H).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     drop(window);
+    drop(player);
+    if let Some(w) = wav {
+        w.finish().map_err(|e| e.to_string())?;
+    }
     drop(m); // przywraca tryb konsoli
     match result {
         StopReason::Exit(code) => {

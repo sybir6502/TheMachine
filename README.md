@@ -15,11 +15,14 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 * **Zegar 50 Hz** generujący przerwania IRQ
 * **Karta graficzna**: tekst 40×25 w 16 kolorach, grafika 320×200 w 4 kolorach i 160×200
   w 16 kolorach; obraz w stronie RAM, na PC w osobnym oknie (`--video`)
+* **Dźwięk** zgodny z AY-3-8912: 3 kanały, szum, obwiednia; na PC przez systemowy
+  odtwarzacz (`--sound`) lub do pliku WAV (`--wav`)
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
-  grafiką (`SCREEN`, `PLOT`, `LINE`…), zapisem programów i zarządzaniem dyskami
+  grafiką (`SCREEN`, `PLOT`, `LINE`…), dźwiękiem (`SOUND`, `ENVELOPE`), zapisem programów
+  i zarządzaniem dyskami
   (opis w [docs/BASIC.md](docs/BASIC.md))
 
 | tryb tekstowy | 320×200, 4 kolory | 160×200, 16 kolorów |
@@ -40,7 +43,7 @@ W monitorze wpisz `B`:
 
 ```text
 MASZYNA BASIC v0.2
-17767 bajtow wolnych
+17504 bajtow wolnych
 OK
 10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
 20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
@@ -69,11 +72,12 @@ Są 4 wzory poziomów, 3 życia, punkty zależne od rzędu cegły i rekord.
 ./target/release/maszyna disk create cegielki --boot sw/cegielki.asm --label "Gra CEGIELKI"
 ```
 ```bash
-./target/release/maszyna run --disk cegielki --video
+./target/release/maszyna run --disk cegielki --video --sound
 ```
 
 W terminalu wpisz `B`, potem kliknij okno. Sterowanie: strzałki ← → (lub A, D),
-spacja wyrzuca piłkę, Q kończy grę.
+spacja wyrzuca piłkę, Q kończy grę. Gra ma efekty dźwiękowe: odbicia, rozbite cegły
+(wyżej – wyższy ton), utrata piłki, nowy poziom.
 
 ![CEGIEŁKI](docs/img/cegielki.png)
 
@@ -116,6 +120,7 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 |---|---|
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
 | `maszyna run --video [--scale N]` | jak wyżej, z oknem obrazu (można w nim też pisać); `--png PLIK` zapisuje ostatnią klatkę |
+| `maszyna run --sound [--wav PLIK]` | z dźwiękiem (wymaga `pacat`, `pw-cat` lub `aplay`); `--wav` nagrywa dźwięk do pliku |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
 | `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
@@ -134,6 +139,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `basic.asm` | interpreter MASZYNA BASIC |
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `grafika.bas` | demonstracja trybów graficznych |
+| `gama.bas` | gama c-dur na generatorze dźwięku |
 | `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
@@ -159,11 +165,11 @@ docs/BASIC.md         opis języka MASZYNA BASIC
 cargo test
 ```
 
-35 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+40 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
-historia poleceń, grafika; biblioteka dysków, tryby karty graficznej, gra z automatycznym
-graczem).
+historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
+dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

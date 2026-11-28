@@ -411,6 +411,9 @@ fn cegielki_bot_plays() {
     // "B" w monitorze, spacja na ekranie tytułowym
     let term = ScriptTerminal::new("B\n ");
     let mut m = Machine::new(&mut ram, MONITOR_ROM, term, RamDisk { data: &mut disk }, CLOCK);
+    m.sys.sound.set_sample_rate(22_050);
+    let mut audio = [0i16; 2048];
+    let mut loud = 0usize; // próbki z wyraźnym dźwiękiem
     let frame = (CLOCK / 50) as u64;
     let peek = |m: &mut Machine<ScriptTerminal, RamDisk>, addr: u16| {
         let p = m.sys.phys(addr);
@@ -433,7 +436,11 @@ fn cegielki_bot_plays() {
         let fire = if peek(&mut m, sym("STUCK")) != 0 { 16 } else { 0 }; // nowy poziom: wyrzut
         m.sys.keys = fire | if centre < bx - 2 { 2 } else if centre > bx + 2 { 1 } else { 0 };
         assert_eq!(m.run(frame), StopReason::Budget);
+        let n = m.sys.sound.read_samples(&mut audio);
+        loud += audio[..n].iter().filter(|s| s.abs() > 2000).count();
     }
+    // odbicia i rozbite cegły słychać: efekty trwają 30-100 ms, łącznie ponad 0,5 s
+    assert!(loud > 11_000, "próbek z dźwiękiem: {loud}");
     let lives = peek(&mut m, sym("LIVES"));
     let level = peek(&mut m, sym("LEVEL"));
     let left = peek(&mut m, sym("BRLEFT"));
@@ -464,4 +471,43 @@ fn cegielki_bot_plays() {
     m.run(frame * 10);
     assert_eq!(m.sys.video.mode, 0);
     assert!(m.sys.terminal.host.output_text().ends_with("> "));
+}
+
+#[test]
+fn basic_sound_commands() {
+    let t = TempLib::new("snd");
+    let run = |input: &str| {
+        let lib = maszyna_host::disk::DiskLibrary::open(&t.0).unwrap();
+        let mut lib = lib;
+        lib.mount(0, "basic").unwrap();
+        let mut ram = vec![0u8; 512 * 1024];
+        let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, CLOCK);
+        assert_eq!(m.run(200_000_000), StopReason::Exit(0));
+        (m.sys.terminal.host.output_text(), (0..16).map(|n| m.sys.sound.reg(n)).collect::<Vec<u8>>())
+    };
+    drop(basic_library(&t.0, ""));
+
+    // polecenia wpisane bezpośrednio: rejestry zostają ustawione
+    let (out, r) = run("B
+SOUND 0,284,15:SOUND 2,1000,16:ENVELOPE 10,300:PSG 6,17
+SOUND 1,0,7
+SOUND 3,1,1
+POKE $FF01,0
+");
+    assert!(out.contains("?ZLY INDEKS"), "{out}"); // kanał 3 nie istnieje
+    assert_eq!((r[0], r[1], r[8]), (28, 1, 15)); // kanał A: okres 284 = $11C, głośność 15
+    assert_eq!((r[2], r[3], r[9]), (0, 0, 7)); // kanał B: okres 0
+    assert_eq!((r[4], r[5], r[10]), (232, 3, 16)); // kanał C: okres 1000 = $3E8, z obwiedni
+    assert_eq!((r[11], r[12], r[13], r[6]), (44, 1, 10, 17)); // okres obwiedni 300 = $12C
+    assert_eq!(r[7], 0b111010); // ton A i C włączone, ton B i szum wyłączone
+
+    // program kończący się przez END: BASIC wycisza układ
+    let (_, r) = run("B
+10 SOUND 1,100,12
+20 END
+RUN
+POKE $FF01,0
+");
+    assert_eq!((r[2], r[7]), (100, 0x3F));
+    assert_eq!((r[8], r[9], r[10]), (0, 0, 0));
 }
