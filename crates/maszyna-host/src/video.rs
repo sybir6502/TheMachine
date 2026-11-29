@@ -134,6 +134,13 @@ fn window_error(e: minifb::Error) -> String {
             var("DISPLAY"),
             var("XDG_SESSION_TYPE")
         )
+    } else if detail.contains("XOpenIM") {
+        format!(
+            "nie działa metoda wprowadzania X (XMODIFIERS={}, LANG={}).\n\
+             Sprawdź, czy działa IBus/fcitx, albo uruchom: XMODIFIERS=@im=none maszyna run ...",
+            var("XMODIFIERS"),
+            var("LANG")
+        )
     } else if detail.contains("XCursor") {
         "brak biblioteki libXcursor; zainstaluj ją: sudo apt install libxcursor1".into()
     } else if detail.contains("Xlib") {
@@ -158,12 +165,18 @@ impl VideoWindow {
     /// Otwiera okno. Klawisze trafiają do `keys`; Ctrl+] i zamknięcie okna ustawiają `quit`.
     pub fn open(scale: usize, keys: Sender<u8>, quit: Arc<AtomicBool>) -> Result<Self, String> {
         let scale = scale.clamp(1, 8);
-        let mut window = minifb::Window::new(
-            "Maszyna 6809",
-            FRAME_W * scale,
-            FRAME_H * scale,
-            minifb::WindowOptions::default(),
-        )
+        let create = || {
+            minifb::Window::new("Maszyna 6809", FRAME_W * scale, FRAME_H * scale, minifb::WindowOptions::default())
+        };
+        let mut window = match create() {
+            // Metoda wprowadzania z XMODIFIERS (np. IBus, fcitx) nie odpowiada – Maszyna
+            // jej nie potrzebuje, więc spróbuj ponownie z wbudowaną obsługą klawiatury Xlib.
+            Err(minifb::Error::WindowCreate(d)) if d.contains("XOpenIM") => {
+                std::env::set_var("XMODIFIERS", "@im=none");
+                create()
+            }
+            other => other,
+        }
         .map_err(window_error)?;
         let state = Arc::new(AtomicU8::new(0));
         window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false, keys: state.clone() }));
