@@ -29,3 +29,4 @@ rustc-ice-*.txt
 
 # Domyślna biblioteka dysków Maszyny
 /dyski/
+*.nvram

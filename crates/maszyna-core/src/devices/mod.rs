@@ -1,6 +1,7 @@
 //! Urządzenia zewnętrzne Maszyny i interfejsy, które implementuje platforma.
 
 pub mod disk;
+pub mod nvram;
 pub mod sound;
 pub mod terminal;
 pub mod timer;

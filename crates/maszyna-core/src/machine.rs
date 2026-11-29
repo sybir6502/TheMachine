@@ -27,11 +27,13 @@
 //! $FF40-$FF4C        karta graficzna (patrz devices::video)
 //! $FF60-$FF61        dźwięk zgodny z AY-3-8912: numer rejestru, wartość (patrz devices::sound)
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
+//! $FF52-$FF53        pamięć ustawień (numer stacji, nazwa sieci; patrz devices::nvram)
 //! ```
 
 use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
+use crate::devices::nvram::Nvram;
 use crate::devices::terminal::TerminalPort;
 use crate::devices::sound::Psg;
 use crate::devices::timer::Timer;
@@ -60,6 +62,8 @@ pub struct System<'a, T: Terminal, D: Storage> {
     pub timer: Timer,
     pub video: Video,
     pub sound: Psg,
+    /// Pamięć ustawień – jej zawartość nie zmienia się przy resecie.
+    pub nvram: Nvram,
     /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
     /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
     pub keys: u8,
@@ -105,6 +109,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.timer.reset();
         self.video.reset();
         self.sound.reset();
+        self.nvram.reset();
     }
 
     pub fn irq(&self) -> bool {
@@ -134,6 +139,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x30..=0x3F => self.timer.read(off - 0x30),
             0x40..=0x4F => self.video.read(off - 0x40),
             0x50 => self.keys,
+            0x52..=0x53 => self.nvram.read(off - 0x52),
             0x60..=0x6F => self.sound.read(off - 0x60),
             _ => 0xFF,
         }
@@ -185,6 +191,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             },
             0x30..=0x3F => self.timer.write(off - 0x30, val),
             0x40..=0x4F => self.video.write(off - 0x40, val),
+            0x52..=0x53 => self.nvram.write(off - 0x52, val),
             0x60..=0x6F => self.sound.write(off - 0x60, val),
             _ => {}
         }
@@ -253,6 +260,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 timer: Timer::new(clock_hz),
                 video: Video::new(clock_hz),
                 sound: Psg::new(clock_hz),
+                nvram: Nvram::new(),
                 keys: 0,
                 exit_code: None,
                 poll_acc: 0,

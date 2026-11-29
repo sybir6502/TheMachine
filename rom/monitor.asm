@@ -37,6 +37,9 @@ DCMD    EQU $FF20
 DLBA    EQU $FF21
 DDMA    EQU $FF25
 DSIZE   EQU $FF27
+NVADR   EQU $FF52       ; pamiec ustawien: numer bajtu
+NVDAT   EQU $FF53       ;  wartosc (numer + 1 po kazdym dostepie)
+NV_STN  EQU 2           ;  bajt 2 = numer stacji, 3-18 = nazwa sieci
 
 ; ---- RAM ----
 SWI3V   EQU $0100       ; wektory przerwan w RAM (JMP [wektor])
@@ -112,7 +115,7 @@ RESET   LDS #STACK
         STX LASTU
         LDX #BANNER
         JSR PUTS
-        JSR INFO
+        JSR CMD_I
 WARM    LDS #STACK
 MAIN    LDX #PROMPT
         JSR PUTS
@@ -163,7 +166,9 @@ CMDTAB  FCB 'D'
         FCB 'B'
         FDB CMD_B
         FCB 'I'
-        FDB INFO
+        FDB CMD_I
+        FCB 'N'
+        FDB CMD_N
         FCB 'Q'
         FDB CMD_Q
         FCB 'H'
@@ -365,6 +370,61 @@ IN2     LDX #DISKMSG
         LDX #SECTMSG
         JMP PUTS
 
+; I - informacje: RAM, dysk, stacja sieci
+CMD_I   BSR INFO
+        BRA CNSHOW
+
+; N [nr [siec]] - numer stacji (1-254, dziesietnie; 0 = siec wylaczona)
+;  i nazwa sieci (do 16 znakow) w pamieci ustawien. Bez argumentow - pokaz.
+CMD_N   JSR GETDEC
+        BCS CNSHOW
+        TSTA
+        BNE CNERR
+        INCB
+        BEQ CNERR       ; 255 = wszyscy - niedozwolony
+        DECB
+        LDA #NV_STN
+        STA NVADR
+        STB NVDAT       ; dalej NVADR wskazuje nazwe sieci
+        JSR SKIPSP
+        TST ,X
+        BEQ CNSHOW      ; bez nazwy - nazwa bez zmian
+        LDB #16
+CN1     LDA ,X
+        CMPA #' '
+        BHI CN2
+        CLRA            ; koniec nazwy - reszta zerami
+        BRA CN3
+CN2     LEAX 1,X
+        CMPA #'a'
+        BLO CN3
+        CMPA #'z'
+        BHI CN3
+        ANDA #$DF
+CN3     STA NVDAT
+        DECB
+        BNE CN1
+CNSHOW  LDX #STNMSG
+        JSR PUTS
+        LDA #NV_STN
+        STA NVADR
+        LDB NVDAT
+        BEQ CNOFF
+        CLRA
+        JSR PUTDEC
+        LDX #NETMSG
+        JSR PUTS
+        LDB #16
+CN4     LDA NVDAT
+        BEQ CN5
+        JSR PUTC
+        DECB
+        BNE CN4
+CN5     JMP CRLF
+CNOFF   LDX #OFFMSG
+        JMP PUTS
+CNERR   JMP ERROR
+
 CMD_Q   CLR EXITREG
         RTS
 
@@ -555,6 +615,32 @@ GHEND   LDD TMPW
 GHERR   ORCC #1
         RTS
 
+; GETDEC: X -> tekst. D = wartosc dziesietna, C=0 ok; C=1 brak liczby.
+GETDEC  BSR SKIPSP
+        CLR TMPW
+        CLR TMPW+1
+        CLR TMPC
+GD1     LDA ,X
+        SUBA #'0'
+        CMPA #9
+        BHI GHEND
+        LEAX 1,X
+        PSHS A
+        LDD TMPW
+        ASLB
+        ROLA
+        PSHS D          ; 2n
+        ASLB
+        ROLA
+        ASLB
+        ROLA            ; 8n
+        ADDD ,S++       ; 10n
+        ADDB ,S+
+        ADCA #0
+        STD TMPW
+        INC TMPC
+        BRA GD1
+
 HEXVAL  CMPA #'0'
         BLO HVBAD
         CMPA #'9'
@@ -630,6 +716,12 @@ MMUMSG  FCC "MMU:"
         FCB 0
 DSKERRM FCC "Blad dysku"
         FCB 13,10,0
+STNMSG  FCC "Stacja: "
+        FCB 0
+NETMSG  FCC ", siec "
+        FCB 0
+OFFMSG  FCC "brak"
+        FCB 13,10,0
 NOBOOTM FCC "Brak sektora startowego"
         FCB 13,10,0
 BOOTMSG FCC "Start od $"
@@ -675,6 +767,8 @@ HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
         FCC "B               start z dysku"
         FCB 13,10
         FCC "I               informacje"
+        FCB 13,10
+        FCC "N [nr [siec]]   numer stacji, nazwa sieci"
         FCB 13,10
         FCC "Q               wyjscie z emulatora"
         FCB 13,10,0

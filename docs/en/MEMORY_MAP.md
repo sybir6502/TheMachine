@@ -113,11 +113,11 @@ Example: the demo and `sw/timer.asm` write the address of their own IRQ handler 
 | addresses | contents |
 |---|---|
 | `$F000-$F020` | **API jump table** (fixed addresses, table below) |
-| `$F021-$F46F` | start (`RESET`), monitor commands, input/output, interrupt handlers |
-| `$F470-$F69C` | texts (banner, messages, help) |
-| `$F69D-$FAB2` | disassembler (`U` command) |
-| `$FAB3-$FDEE` | disassembler tables: opcodes and mnemonics |
-| `$FDEF-$FEFF` | free (about 270 B, filled with `$FF`) |
+| `$F021-$F511` | start (`RESET`), monitor commands, input/output, interrupt handlers |
+| `$F512-$F781` | texts (banner, messages, help) |
+| `$F782-$FB97` | disassembler (`U` command) |
+| `$FB98-$FED3` | disassembler tables: opcodes and mnemonics |
+| `$FED4-$FEFF` | free (44 B, filled with `$FF`) |
 | `$FF00-$FF7F` | not visible – the device registers are here |
 | `$FF80-$FFEF` | free |
 | `$FFF0-$FFFF` | interrupt and RESET vectors |
@@ -209,6 +209,8 @@ Commands and error codes are described in [ARCHITECTURE.md](ARCHITECTURE.md#io-r
 | address | R/W | meaning |
 |---|---|---|
 | `$FF50` | R | key state (1 = held down now): b0 ←, b1 →, b2 ↑, b3 ↓, b4 space |
+| `$FF52` | R/W | settings memory: byte number 0-63 |
+| `$FF53` | R/W | settings memory: byte value (the number grows by 1 after every access) |
 | `$FF60` | R/W | sound: register number of the AY-3-8912-compatible chip (0-15) |
 | `$FF61` | R/W | sound: value of the selected register |
 
@@ -222,7 +224,9 @@ $FF04-$FF07  free        $FF32-$FF3F  free            $FF62-$FF7F  free
 $FF08-$FF0B  MMU         $FF40-$FF4C  video card
 $FF0C-$FF0F  free        $FF4D-$FF4F  free
 $FF10-$FF12  terminal    $FF50        keys
-$FF13-$FF1F  free        $FF51-$FF5F  free
+$FF13-$FF1F  free        $FF51        free
+$FF20-$FF2B  disk        $FF52-$FF53  settings memory
+$FF2C-$FF2F  free        $FF54-$FF5F  free
 $FF20-$FF2B  disk
 $FF2C-$FF2F  free
 ```

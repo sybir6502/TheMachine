@@ -18,4 +18,5 @@ pub use cpu::{Cpu, CpuState, Registers};
 pub use devices::{
     BlockDevice, DiskError, DiskRecord, LibraryOp, NullDisk, NullTerminal, RamDisk, Storage, Terminal, DRIVES, SECTOR_SIZE,
 };
+pub use devices::nvram::Nvram;
 pub use machine::{Machine, StopReason, System};

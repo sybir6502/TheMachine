@@ -3,6 +3,7 @@
 use maszyna_core::{Machine, StopReason, Storage, SECTOR_SIZE};
 use maszyna_host::disk::{boot_image, error_text, normalize_name, store_label, DiskLibrary, MAX_DISK_KB};
 use maszyna_host::audio::{Player, WavWriter, SAMPLE_RATE};
+use maszyna_host::nvram::{describe, NvramFile};
 use maszyna_host::term::ConsoleTerminal;
 use maszyna_host::video::{render_frame, save_png, VideoWindow, FRAME_H, FRAME_W};
 use maszyna_host::{DEFAULT_CLOCK_HZ, MONITOR_ROM};
@@ -27,6 +28,10 @@ UŻYCIE:
       --png PLIK                   po zakończeniu zapisz ostatnią klatkę obrazu do PNG
       --sound                      dźwięk (przez pacat, pw-cat lub aplay)
       --wav PLIK                   zapisz dźwięk do pliku WAV
+      --nvram PLIK                 pamięć ustawień (domyślnie maszyna.nvram w bibliotece dysków);
+                                   każda Maszyna w sieci potrzebuje własnego pliku
+      --station N                  zapisz numer stacji 1-254 (0 = sieć wyłączona)
+      --net NAZWA                  zapisz nazwę sieci (do 16 znaków)
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
@@ -127,6 +132,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--trace", "--video", "--sound"]);
     o.check(&[
         "--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png", "--sound", "--wav",
+        "--nvram", "--station", "--net",
     ])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
@@ -200,6 +206,31 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
 
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
+    let nv_path = match o.get(&["--nvram"])? {
+        Some(p) => PathBuf::from(p),
+        None => library_dir(&o)?.join("maszyna.nvram"),
+    };
+    let (nv_file, warn) = NvramFile::load(&nv_path, &mut m.sys.nvram);
+    if let Some(w) = warn {
+        eprint!("uwaga: {w}\r\n");
+    }
+    if let Some(n) = o.get(&["--station"])? {
+        let n = parse_num(n)?;
+        if n > 254 {
+            return Err("--station: 1-254 (0 = sieć wyłączona)".into());
+        }
+        m.sys.nvram.set_station(n as u8);
+    }
+    if let Some(name) = o.get(&["--net"])? {
+        if name.is_empty() || name.len() > 16 || !name.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err("--net: 1-16 znaków ASCII bez spacji".into());
+        }
+        m.sys.nvram.set_net_name(name.as_bytes());
+    }
+    nv_file.sync(&mut m.sys.nvram).map_err(|e| format!("{}: {e}", nv_path.display()))?;
+    if interactive {
+        eprint!("[{}: {}]\r\n", nv_path.display(), describe(&m.sys.nvram));
+    }
     if player.is_some() || wav.is_some() {
         m.sys.sound.set_sample_rate(SAMPLE_RATE);
     }
@@ -214,6 +245,9 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             m.sys.keys = w.keys();
         }
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
+        if let Err(e) = nv_file.sync(&mut m.sys.nvram) {
+            eprint!("uwaga: {}: {e}\r\n", nv_path.display());
+        }
         if m.sys.terminal.host.flush() {
             last_activity = Instant::now();
         }

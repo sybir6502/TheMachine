@@ -783,3 +783,41 @@ fn arkusz_formulas_copy_and_disk() {
     assert_eq!(m.sys.video.mode, 0);
     assert!(m.sys.terminal.host.output_text().ends_with("> "));
 }
+
+#[test]
+fn monitor_station_number_survives_reset() {
+    use maszyna_host::nvram::NvramFile;
+    let dir = std::env::temp_dir().join(format!("maszyna-nvram-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("stacja.nvram");
+
+    let mut ram = vec![0u8; 256 * 1024];
+    let term = ScriptTerminal::new("N\nN 300\nN 255\nN 5 dom\nN 7\nI\nQ\n");
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, term, NullDisk, CLOCK);
+    let (f, warn) = NvramFile::load(&path, &mut m.sys.nvram);
+    assert!(warn.is_none());
+    assert_eq!(m.run(20_000_000), StopReason::Exit(0));
+    let out = m.sys.terminal.host.output_text();
+    assert!(out.contains("Stacja: brak"), "{out}");
+    assert_eq!(out.matches("?\r\n").count(), 2, "{out}");
+    assert!(out.contains("Stacja: 5, siec DOM"), "{out}");
+    assert!(out.contains("Stacja: 7, siec DOM"), "{out}");
+    f.sync(&mut m.sys.nvram).unwrap();
+
+    // reset: pamięć ustawień zostaje, banner pokazuje stację
+    m.sys.terminal.host = ScriptTerminal::new("Q\n");
+    m.reset();
+    m.run(10_000_000);
+    assert!(m.sys.terminal.host.output_text().contains("Stacja: 7, siec DOM"));
+
+    // „wyłączenie”: nowa Maszyna czyta plik
+    let mut ram2 = vec![0u8; 256 * 1024];
+    let mut m2 = Machine::new(&mut ram2, MONITOR_ROM, ScriptTerminal::new("N 0\nQ\n"), NullDisk, CLOCK);
+    NvramFile::load(&path, &mut m2.sys.nvram);
+    assert_eq!((m2.sys.nvram.station(), m2.sys.nvram.net_name()), (7, &b"DOM"[..]));
+    m2.run(10_000_000);
+    let out2 = m2.sys.terminal.host.output_text();
+    assert!(out2.contains("N 0\r\nStacja: brak"), "{out2}");
+    assert_eq!(m2.sys.nvram.station(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

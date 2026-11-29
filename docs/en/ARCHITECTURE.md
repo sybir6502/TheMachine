@@ -72,6 +72,7 @@ The program must then provide its own interrupt vectors at `$FFF0-$FFFF`.
 | `$FF31` | R | timer: tick counter mod 256 |
 | `$FF40-$FF4C` | | video, see below |
 | `$FF50` | R | key state for games: b0 ←, b1 →, b2 ↑, b3 ↓, b4 space (1 = held down now) |
+| `$FF52-$FF53` | R/W | settings memory (64 B, non-volatile): byte number, value; see [NETWORK.md](NETWORK.md) |
 | `$FF60` | R/W | sound: register number of the AY-3-8912-compatible chip (0-15) |
 | `$FF61` | R/W | sound: value of the selected register |
 
@@ -196,7 +197,9 @@ RAM layout of page 0 (window 0 should not be remapped, because the stack lives t
 Monitor commands (numbers in hex): `D [addr [count]]` memory dump, `U [addr [count]]`
 disassembler, `E addr bb …` enter bytes, `F addr count bb` fill, `G addr` run (JSR),
 `M [window page]` MMU, `L lba addr` / `W lba addr` read / write a sector, `B` boot from
-disk, `I` information, `Q` quit the emulator, `H` or `?` help.
+disk, `I` information, `N [no [net]]` station number (decimal 1-254, 0 = network off) and
+network name, `Q` quit the emulator, `H` or `?` help. The network is described in
+[NETWORK.md](NETWORK.md).
 
 The `U addr [count]` command is a disassembler: it translates the bytes starting at the
 given address into 6809 instructions (all opcode pages and addressing modes; branches

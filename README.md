@@ -24,6 +24,8 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   the system audio player (`--sound`) or into a WAV file (`--wav`)
 * **ROM monitor** (4 KB): memory dump and editing, 6809 disassembler, MMU, sector read and
   write, booting from disk, SWI trap with register display, an API jump table for programs
+* **Settings memory** (64 B, non-volatile) with the station number and network name – the
+  first stage of an Econet-style network of Machines ([docs/en/NETWORK.md](docs/en/NETWORK.md))
 * **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
 * **MASZYNA BASIC**: a BASIC interpreter with string variables, arrays (`DIM`),
   graphics (`SCREEN`, `PLOT`, `LINE`…), sound (`SOUND`, `ENVELOPE`), program saving
@@ -187,6 +189,7 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | run the machine; `--mhz 0` = full speed |
 | `maszyna run --video [--scale N]` | as above, with an image window (you can type in it too); `--png FILE` saves the last frame |
 | `maszyna run --sound [--wav FILE]` | with sound (needs `pacat`, `pw-cat` or `aplay`); `--wav` records the sound to a file |
+| `maszyna run --station N --net NAME [--nvram FILE]` | save the station number and network name in the settings memory (kept after restart) |
 | `maszyna asm file.asm [-o file.bin] [-l listing.txt]` | assemble a program |
 | `maszyna mkdisk disk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | create a (bootable) disk image anywhere |
 | `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
@@ -225,6 +228,7 @@ rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
 sw/                   sample programs
 docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
 docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
+docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
 docs/en/BASIC.md      the MASZYNA BASIC language
 ```
 
@@ -280,6 +284,8 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
   odtwarzacz (`--sound`) lub do pliku WAV (`--wav`)
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, deasembler 6809, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
+* **Pamięć ustawień** (64 B, nieulotna) z numerem stacji i nazwą sieci – pierwszy etap
+  sieci Maszyn wzorowanej na Econecie ([docs/SIEC.md](docs/SIEC.md))
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
   grafiką (`SCREEN`, `PLOT`, `LINE`…), dźwiękiem (`SOUND`, `ENVELOPE`), zapisem programów
@@ -440,6 +446,7 @@ Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
 | `maszyna run --video [--scale N]` | jak wyżej, z oknem obrazu (można w nim też pisać); `--png PLIK` zapisuje ostatnią klatkę |
 | `maszyna run --sound [--wav PLIK]` | z dźwiękiem (wymaga `pacat`, `pw-cat` lub `aplay`); `--wav` nagrywa dźwięk do pliku |
+| `maszyna run --station N --net NAZWA [--nvram PLIK]` | zapisz numer stacji i nazwę sieci w pamięci ustawień (pamiętane po restarcie) |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
 | `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
@@ -479,6 +486,7 @@ sw/                   programy przykładowe
 docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
+docs/SIEC.md          sieć Maszyn (wzorowana na Econecie): projekt i stan prac
 docs/en/              angielskie wersje dokumentów
 ```
 

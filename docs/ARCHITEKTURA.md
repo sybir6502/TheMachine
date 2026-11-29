@@ -72,6 +72,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
 | `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |
 | `$FF50` | R | stan klawiszy do gier: b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja (1 = wciśnięty teraz) |
+| `$FF52-$FF53` | R/W | pamięć ustawień (64 B, nieulotna): numer bajtu, wartość; patrz [SIEC.md](SIEC.md) |
 
 Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
 `$01` czytaj do bufora, `$02` zapisz bufor, `$03` czytaj przez DMA, `$04` zapisz przez DMA.
@@ -190,6 +191,9 @@ Układ RAM w stronie 0 (okno 0 nie powinno być przełączane, bo jest tam stos)
 | `$0300-$04FF` | bufor sektora |
 | `$0500-$07FF` | stos systemowy (szczyt `$0800`) |
 | `$0800-…` | programy (zalecany adres `$1000`) |
+
+Polecenie `N [nr [siec]]` ustawia numer stacji (dziesiętnie, 1-254; 0 wyłącza sieć) i nazwę
+sieci w pamięci ustawień; samo `N` je pokazuje. Opis sieci: [SIEC.md](SIEC.md).
 
 Polecenie `U adres [ile]` to deasembler: tłumaczy bajty od podanego adresu na rozkazy 6809
 (wszystkie strony kodów i tryby adresowania; skoki z adresem docelowym). Wynik jest

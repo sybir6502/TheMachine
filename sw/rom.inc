@@ -35,5 +35,9 @@ VCURX   EQU $FF4A       ; wideo: kursor - kolumna
 VCURY   EQU $FF4B       ; wideo: kursor - wiersz
 VCURON  EQU $FF4C       ; wideo: b0 = kursor widoczny
 KEYS    EQU $FF50       ; stan klawiszy: b0 lewo, b1 prawo, b2 gora, b3 dol, b4 spacja
+NVADR   EQU $FF52       ; pamiec ustawien: numer bajtu 0-63
+NVDAT   EQU $FF53       ;  wartosc bajtu (numer + 1 po kazdym dostepie)
+NV_STN  EQU 2           ;  bajt: numer stacji (0 = siec wylaczona)
+NV_NET  EQU 3           ;  bajty 3-18: nazwa sieci
 PSGSEL  EQU $FF60       ; dzwiek (AY-3-8912): numer rejestru 0-15
 PSGDAT  EQU $FF61       ; dzwiek: wartosc wybranego rejestru

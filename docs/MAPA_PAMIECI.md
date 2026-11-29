@@ -110,11 +110,11 @@ a przy wyjściu przywracają poprzednią wartość.
 | adresy | zawartość |
 |---|---|
 | `$F000-$F020` | **tablica skoków API** (stałe adresy, tabela niżej) |
-| `$F021-$F46F` | start (`RESET`), polecenia monitora, wejście/wyjście, obsługa przerwań |
-| `$F470-$F69C` | teksty (powitanie, komunikaty, pomoc) |
-| `$F69D-$FAB2` | deasembler (polecenie `U`) |
-| `$FAB3-$FDEE` | tablice deasemblera: kody rozkazów i mnemoniki |
-| `$FDEF-$FEFF` | wolne (ok. 270 B, wypełnione `$FF`) |
+| `$F021-$F511` | start (`RESET`), polecenia monitora, wejście/wyjście, obsługa przerwań |
+| `$F512-$F781` | teksty (powitanie, komunikaty, pomoc) |
+| `$F782-$FB97` | deasembler (polecenie `U`) |
+| `$FB98-$FED3` | tablice deasemblera: kody rozkazów i mnemoniki |
+| `$FED4-$FEFF` | wolne (44 B, wypełnione `$FF`) |
 | `$FF00-$FF7F` | niewidoczne – w tym miejscu są rejestry urządzeń |
 | `$FF80-$FFEF` | wolne |
 | `$FFF0-$FFFF` | wektory przerwań i RESET |
@@ -201,15 +201,18 @@ Rozkazy i kody błędów opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#rejestry-io).
 | `$FF4B` | R/W | kursor tekstowy: wiersz |
 | `$FF4C` | R/W | b0 = kursor widoczny (miga) |
 
-### Klawisze i dźwięk
+### Klawisze, pamięć ustawień i dźwięk
 
 | adres | R/W | znaczenie |
 |---|---|---|
 | `$FF50` | R | stan klawiszy (1 = wciśnięty teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja |
+| `$FF52` | R/W | pamięć ustawień: numer bajtu 0-63 |
+| `$FF53` | R/W | pamięć ustawień: wartość bajtu (numer rośnie o 1 po każdym dostępie) |
 | `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
 | `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |
 
-Rejestry układu dźwiękowego opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#dźwięk).
+Rejestry układu dźwiękowego opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#dźwięk), a zawartość
+pamięci ustawień (numer stacji, nazwa sieci) – [SIEC.md](SIEC.md#1-pamięć-ustawień-gotowe).
 
 ### Mapa całego obszaru I/O
 
@@ -219,9 +222,9 @@ $FF04-$FF07  wolne       $FF32-$FF3F  wolne           $FF62-$FF7F  wolne
 $FF08-$FF0B  MMU         $FF40-$FF4C  karta graficzna
 $FF0C-$FF0F  wolne       $FF4D-$FF4F  wolne
 $FF10-$FF12  terminal    $FF50        klawisze
-$FF13-$FF1F  wolne       $FF51-$FF5F  wolne
-$FF20-$FF2B  dysk
-$FF2C-$FF2F  wolne
+$FF13-$FF1F  wolne       $FF51        wolne
+$FF20-$FF2B  dysk        $FF52-$FF53  pamięć ustawień
+$FF2C-$FF2F  wolne       $FF54-$FF5F  wolne
 ```
 
 ## 7. Pamięć obrazu (strona 4)
