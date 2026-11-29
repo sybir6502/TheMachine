@@ -315,6 +315,9 @@ branches are chosen by the programmer. Duplicate labels are an error.
 
 ## Porting to a microcontroller
 
+Ready firmware for the Raspberry Pi Pico (RP2040) is in the [`pico/`](../../pico/README.md)
+directory: USB terminal, 128 KB of RAM, a BASIC disk in flash.
+
 `maszyna-core` depends neither on `std` nor on an allocator. Building for Cortex-M0+
 (RP2040) is checked with `cargo build -p maszyna-core --target thumbv6m-none-eabi`.
 The firmware must provide:

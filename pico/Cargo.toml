@@ -1,0 +1,30 @@
+[package]
+name = "maszyna-pico"
+description = "Maszyna 6809 na Raspberry Pi Pico (RP2040): terminal przez USB, dysk we flashu"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+maszyna-core = { path = "../crates/maszyna-core" }
+rp-pico = "0.9"
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+usb-device = "0.3"
+usbd-serial = "0.2"
+panic-halt = "0.2"
+embedded-hal = "1.0"
+
+[build-dependencies]
+maszyna-asm = { path = "../crates/maszyna-asm" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.dev]
+opt-level = 2
+
+[workspace]

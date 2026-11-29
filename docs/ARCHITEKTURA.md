@@ -304,6 +304,9 @@ Skoki krótkie (`Bxx`) i długie (`LBxx`) wybiera programista.
 
 ## Przenoszenie na mikrokontroler
 
+Gotowe firmware dla Raspberry Pi Pico (RP2040) jest w katalogu [`pico/`](../pico/README.md):
+terminal przez USB, 128 KB RAM, dysk z BASIC-iem we flashu.
+
 `maszyna-core` nie zależy od `std` ani alokatora. Kompilacja dla Cortex-M0+ (RP2040)
 jest sprawdzana poleceniem `cargo build -p maszyna-core --target thumbv6m-none-eabi`.
 Firmware musi dostarczyć:

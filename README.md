@@ -152,6 +152,11 @@ maszyna run --disk basic --nvram station2.nvram --station 2 --net DOM
 
 Details: [docs/en/NETWORK.md](docs/en/NETWORK.md).
 
+### Raspberry Pi Pico
+
+The [`pico/`](pico/README.md) directory has firmware for the Raspberry Pi Pico (RP2040):
+the Machine runs on the board with a USB serial terminal and BASIC in flash.
+
 ### Quick start (Ubuntu)
 
 ```bash
@@ -430,6 +435,11 @@ maszyna run --disk basic --nvram stacja2.nvram --station 2 --net DOM
 ```
 
 Szczegóły: [docs/SIEC.md](docs/SIEC.md).
+
+### Raspberry Pi Pico
+
+W katalogu [`pico/`](pico/README.md) jest firmware dla Raspberry Pi Pico (RP2040):
+Maszyna działa na płytce, terminalem jest port szeregowy USB, BASIC jest we flashu.
 
 ### Szybki start (Ubuntu)
 
