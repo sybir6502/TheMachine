@@ -16,7 +16,9 @@
 │                                  ├─ DiskController<S> ($FF20, 4 napędy, DMA)      │
 │                                  ├─ Timer 50 Hz       ($FF30)                     │
 │                                  ├─ Video             ($FF40, obraz w stronie RAM)│
-│                                  └─ Psg (AY-3-8912)   ($FF60, próbki dla platformy)│
+│                                  ├─ Psg (AY-3-8912)   ($FF60, próbki dla platformy)│
+│                                  ├─ Nvram             ($FF52, pamięć ustawień)    │
+│                                  └─ NetController     ($FF70, przez impl NetLink) │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -71,6 +73,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF40-$FF4C` | | karta graficzna, patrz niżej |
 | `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
 | `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |
+| `$FF70-$FF7C` | R/W | kontroler sieci (UDP), patrz [SIEC.md](SIEC.md) |
 | `$FF50` | R | stan klawiszy do gier: b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja (1 = wciśnięty teraz) |
 | `$FF52-$FF53` | R/W | pamięć ustawień (64 B, nieulotna): numer bajtu, wartość; patrz [SIEC.md](SIEC.md) |
 
@@ -280,6 +283,8 @@ impl maszyna_core::Terminal for Uart {
     fn put(&mut self, b: u8) { /* zapis */ }
 }
 // Dysk: maszyna_core::RamDisk na obrazie w RAM/flash albo własny BlockDevice / Storage na karcie SD (SPI).
+// Sieć (opcjonalnie): impl maszyna_core::NetLink na UDP z Wi-Fi (Pico 2 W) i m.sys.net.attach(..).
+// Pamięć ustawień: m.sys.nvram.load(..) przy starcie, zapis do flasha, gdy m.sys.nvram.take_dirty().
 
 let mut m = maszyna_core::Machine::new(unsafe { &mut RAM }, ROM, Uart(..), disk, 2_000_000);
 loop {

@@ -24,8 +24,9 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   the system audio player (`--sound`) or into a WAV file (`--wav`)
 * **ROM monitor** (4 KB): memory dump and editing, 6809 disassembler, MMU, sector read and
   write, booting from disk, SWI trap with register display, an API jump table for programs
-* **Settings memory** (64 B, non-volatile) with the station number and network name – the
-  first stage of an Econet-style network of Machines ([docs/en/NETWORK.md](docs/en/NETWORK.md))
+* **Network of Machines** inspired by the BBC Micro's Econet: station numbers kept in a
+  non-volatile settings memory, packets over UDP on the home network, BASIC commands and
+  a chat program ([docs/en/NETWORK.md](docs/en/NETWORK.md))
 * **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
 * **MASZYNA BASIC**: a BASIC interpreter with string variables, arrays (`DIM`),
   graphics (`SCREEN`, `PLOT`, `LINE`…), sound (`SOUND`, `ENVELOPE`), program saving
@@ -50,7 +51,7 @@ runs in the terminal only. Type `B` in the monitor (`bajtow wolnych` = bytes fre
 
 ```text
 MASZYNA BASIC v0.2
-17504 bajtow wolnych
+17044 bajtow wolnych
 OK
 10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
 20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
@@ -137,6 +138,19 @@ sheet, **X** quit. A formula error shows as `#BLAD` (error).
 
 ![ARKUSZ 6809](docs/img/arkusz.png)
 
+### Network and chat
+
+Machines on one home network (or several on one computer) talk to each other like BBC
+Micros on Econet. Give each one a station number and a shared network name, then run the
+`sw/czat.bas` chat (BASIC commands: `STATION`, `STATIONS`, `NETOPEN`, `NETSEND`, `NET$`):
+
+```bash
+maszyna run --disk basic --nvram station1.nvram --station 1 --net DOM
+maszyna run --disk basic --nvram station2.nvram --station 2 --net DOM
+```
+
+Details: [docs/en/NETWORK.md](docs/en/NETWORK.md).
+
 ### Quick start (Ubuntu)
 
 ```bash
@@ -189,7 +203,7 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | run the machine; `--mhz 0` = full speed |
 | `maszyna run --video [--scale N]` | as above, with an image window (you can type in it too); `--png FILE` saves the last frame |
 | `maszyna run --sound [--wav FILE]` | with sound (needs `pacat`, `pw-cat` or `aplay`); `--wav` records the sound to a file |
-| `maszyna run --station N --net NAME [--nvram FILE]` | save the station number and network name in the settings memory (kept after restart) |
+| `maszyna run --station N --net NAME [--nvram FILE]` | save the station number and network name in the settings memory (kept after restart); `--net-port`, `--net-bcast` set the UDP port and broadcast address |
 | `maszyna asm file.asm [-o file.bin] [-l listing.txt]` | assemble a program |
 | `maszyna mkdisk disk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | create a (bootable) disk image anywhere |
 | `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
@@ -209,6 +223,7 @@ Input can also be piped, e.g. `printf 'B\nQ\n' | maszyna run --disk disk.img --m
 | `zgadnij.bas` | "guess the number" game in BASIC |
 | `grafika.bas` | graphics modes demonstration |
 | `gama.bas` | C major scale on the sound generator |
+| `czat.bas` | chat between Machines over the network |
 | `demo.asm` | demo: stars, bars, scrolling text and the "Nocny lot" music in an interrupt (assembler) |
 | `cegielki.asm` | CEGIELKI game: paddle, ball and bricks (assembler, 160×200 mode) |
 | `arkusz.asm` | ARKUSZ 6809 spreadsheet (assembler, text mode) |
@@ -284,8 +299,9 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
   odtwarzacz (`--sound`) lub do pliku WAV (`--wav`)
 * **Monitor w ROM** (4 KB): zrzut i edycja pamięci, deasembler 6809, MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
-* **Pamięć ustawień** (64 B, nieulotna) z numerem stacji i nazwą sieci – pierwszy etap
-  sieci Maszyn wzorowanej na Econecie ([docs/SIEC.md](docs/SIEC.md))
+* **Sieć Maszyn** wzorowana na Econecie z BBC Micro: numery stacji w nieulotnej pamięci
+  ustawień, pakiety UDP w sieci domowej, polecenia BASIC-a i program do czatu
+  ([docs/SIEC.md](docs/SIEC.md))
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
   grafiką (`SCREEN`, `PLOT`, `LINE`…), dźwiękiem (`SOUND`, `ENVELOPE`), zapisem programów
@@ -310,7 +326,7 @@ W monitorze wpisz `B`:
 
 ```text
 MASZYNA BASIC v0.2
-17504 bajtow wolnych
+17044 bajtow wolnych
 OK
 10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
 20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
@@ -396,6 +412,20 @@ komórki, **N** nowy arkusz, **X** koniec. Błąd w formule pokazuje się jako `
 
 ![ARKUSZ 6809](docs/img/arkusz.png)
 
+### Sieć i czat
+
+Maszyny w jednej sieci domowej (albo kilka na jednym komputerze) rozmawiają ze sobą jak
+BBC Micro w Econecie. Każda dostaje numer stacji i wspólną nazwę sieci, a potem można
+uruchomić czat `sw/czat.bas` (polecenia BASIC-a: `STATION`, `STATIONS`, `NETOPEN`,
+`NETSEND`, `NET$`):
+
+```bash
+maszyna run --disk basic --nvram stacja1.nvram --station 1 --net DOM
+maszyna run --disk basic --nvram stacja2.nvram --station 2 --net DOM
+```
+
+Szczegóły: [docs/SIEC.md](docs/SIEC.md).
+
 ### Szybki start (Ubuntu)
 
 ```bash
@@ -446,7 +476,7 @@ Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
 | `maszyna run --video [--scale N]` | jak wyżej, z oknem obrazu (można w nim też pisać); `--png PLIK` zapisuje ostatnią klatkę |
 | `maszyna run --sound [--wav PLIK]` | z dźwiękiem (wymaga `pacat`, `pw-cat` lub `aplay`); `--wav` nagrywa dźwięk do pliku |
-| `maszyna run --station N --net NAZWA [--nvram PLIK]` | zapisz numer stacji i nazwę sieci w pamięci ustawień (pamiętane po restarcie) |
+| `maszyna run --station N --net NAZWA [--nvram PLIK]` | zapisz numer stacji i nazwę sieci w pamięci ustawień (pamiętane po restarcie); `--net-port`, `--net-bcast` – port UDP i adres rozgłoszeń |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
 | `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
@@ -466,6 +496,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `zgadnij.bas` | gra w BASIC-u „zgadnij liczbę” |
 | `grafika.bas` | demonstracja trybów graficznych |
 | `gama.bas` | gama c-dur na generatorze dźwięku |
+| `czat.bas` | czat między Maszynami przez sieć |
 | `demo.asm` | demo: gwiazdy, paski, przewijany napis i utwór „Nocny lot” w przerwaniu (asembler) |
 | `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
 | `arkusz.asm` | arkusz kalkulacyjny ARKUSZ 6809 (asembler, tryb tekstowy) |

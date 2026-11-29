@@ -106,6 +106,9 @@ dostaje automatycznie indeksy 0-10. `DIM` istniejącej tablicy to błąd.
 | `STR$(n)` | liczba jako tekst |
 | `LEFT$(s$,n)` / `RIGHT$(s$,n)` | n pierwszych / ostatnich znaków |
 | `MID$(s$,p[,n])` | n znaków od pozycji p (licząc od 1); bez n – do końca |
+| `INKEY$` | wciśnięty klawisz albo `""`, gdy nic nie wciśnięto (nie czeka) |
+| `NET$` | najstarsza wiadomość z sieci albo `""` (nie czeka); patrz [Sieć](#sieć) |
+| `NET(n)` | stan sieci, patrz [Sieć](#sieć) |
 
 ## Dyski
 
@@ -215,6 +218,54 @@ Przykład – gama c-dur z wygasającymi dźwiękami (`sw/gama.bas`):
 40 FOR T=1 TO 12:VSYNC:NEXT T:NEXT N
 ```
 
+## Sieć
+
+Maszyny w jednej sieci domowej rozmawiają ze sobą przez UDP (opis i protokół:
+[SIEC.md](SIEC.md)). Każda Maszyna potrzebuje numeru stacji i wspólnej nazwy sieci.
+
+| instrukcja | działanie |
+|---|---|
+| `STATION n[,siec$]` | zapisuje numer stacji (1-254; 0 wyłącza sieć) i nazwę sieci w pamięci ustawień; zostają po wyłączeniu |
+| `STATIONS` | wypisuje numery stacji obecnych w sieci; własna z gwiazdką, np. `1 2* 254` |
+| `NETOPEN p` | otwiera port p (1-255) do odbioru wiadomości |
+| `NETCLOSE p` | zamyka port p |
+| `NETSEND s,p,t$` | wysyła tekst do portu p stacji s (255 = do wszystkich) i czeka na potwierdzenie (do ok. 1 s) |
+
+| funkcja | wynik |
+|---|---|
+| `NET(0)` | numer własnej stacji; 0 = sieć wyłączona |
+| `NET(1)` | wynik ostatniej operacji: 0 udało się, 1 stacja nie odpowiada, 2 port zamknięty, 3 nie ma takiej stacji w sieci, 4 sieć wyłączona, 5 złe argumenty, 6 brak wiadomości |
+| `NET(2)` / `NET(3)` | nadawca / port ostatniej wiadomości odebranej przez `NET$` |
+| `NET(4)` | ile wiadomości czeka |
+| `NET$` | najstarsza wiadomość z otwartych portów (do 80 znaków) albo `""` |
+
+`NETSEND` nie przerywa programu przy błędzie: wynik sprawdza się w `NET(1)`.
+Wiadomość wysłana do wszystkich (stacja 255) nie jest potwierdzana.
+Po `STATION` sieć przełącza się w ciągu milisekund, więc `NET(0)` w tej samej linii
+może jeszcze pokazać poprzedni numer.
+
+Przykład: odbiór wiadomości na porcie 5.
+
+```basic
+10 NETOPEN 5
+20 M$=NET$:IF M$="" THEN 20
+30 PRINT "Stacja";NET(2);"pisze: ";M$:GOTO 20
+```
+
+Program `sw/czat.bas` to czat między Maszynami: wiadomości od innych stacji pojawiają się
+w trakcie pisania własnej (dzięki `INKEY$`). Uruchomienie na dwóch Maszynach:
+
+```text
+STATION 1,"DOM"         (na drugiej Maszynie: STATION 2,"DOM")
+(wpisz lub wczytaj program czat.bas)
+RUN
+CZAT - jestes stacja 1. W sieci: 1* 2
+Do kogo (255 = do wszystkich)? 2
+Pisz i naciskaj Enter. Pusta linia konczy czat.
+Czesc!
+[2] Witaj, tu dwojka
+```
+
 ## Pamięć i banki
 
 | obszar | przeznaczenie |
@@ -251,6 +302,7 @@ strona 3 leży pod ROM i I/O, a strona 4 to pamięć obrazu. Bezpiecznie można 
 | `?ZLA NAZWA LUB ROZMIAR`, `?NAPED PUSTY`, `?NAPED 0-3` | niepoprawne argumenty |
 | `?BRAK BIBLIOTEKI DYSKOW` | platforma nie ma biblioteki (np. sam obraz w pamięci) |
 | `?BLAD DYSKU`, `?BRAK PROGRAMU`, `?SLOT 0-9`, `?SLOT POZA DYSKIEM` | `SAVE`/`LOAD` |
+| `?SIEC WYLACZONA`, `?STACJA 0-254` | `STATIONS` bez numeru stacji, zły numer w `STATION` |
 
 W programie do komunikatu dochodzi `W LINII n`.
 

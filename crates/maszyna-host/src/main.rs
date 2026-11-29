@@ -3,6 +3,7 @@
 use maszyna_core::{Machine, StopReason, Storage, SECTOR_SIZE};
 use maszyna_host::disk::{boot_image, error_text, normalize_name, store_label, DiskLibrary, MAX_DISK_KB};
 use maszyna_host::audio::{Player, WavWriter, SAMPLE_RATE};
+use maszyna_host::net::{UdpLink, DEFAULT_PORT};
 use maszyna_host::nvram::{describe, NvramFile};
 use maszyna_host::term::ConsoleTerminal;
 use maszyna_host::video::{render_frame, save_png, VideoWindow, FRAME_H, FRAME_W};
@@ -32,6 +33,9 @@ UŻYCIE:
                                    każda Maszyna w sieci potrzebuje własnego pliku
       --station N                  zapisz numer stacji 1-254 (0 = sieć wyłączona)
       --net NAZWA                  zapisz nazwę sieci (do 16 znaków)
+      --net-port N                 port UDP sieci (domyślnie 6809)
+      --net-bcast ADRES            adres rozgłoszeń (domyślnie 255.255.255.255;
+                                   kilka Maszyn na jednym komputerze: 127.255.255.255)
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
@@ -132,7 +136,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--trace", "--video", "--sound"]);
     o.check(&[
         "--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png", "--sound", "--wav",
-        "--nvram", "--station", "--net",
+        "--nvram", "--station", "--net", "--net-port", "--net-bcast",
     ])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
@@ -205,7 +209,23 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         eprint!("[Maszyna 6809: {ram_kb} KB RAM, {mhz} MHz, {sound}; Ctrl+] = wyjście]\r\n");
     }
 
+    let net_port = o.get(&["--net-port"])?.map(parse_num).transpose()?.unwrap_or(DEFAULT_PORT as u32);
+    let net_port = u16::try_from(net_port).map_err(|_| "--net-port: 1-65535")?;
+    let bcast: std::net::Ipv4Addr = match o.get(&["--net-bcast"])? {
+        Some(a) => a.parse().map_err(|_| format!("--net-bcast: niepoprawny adres '{a}'"))?,
+        None => std::net::Ipv4Addr::BROADCAST,
+    };
+    let mut udp = match UdpLink::open(net_port, bcast) {
+        Ok(u) => Some(u),
+        Err(e) => {
+            eprint!("uwaga: sieć niedostępna (port UDP {net_port}: {e})\r\n");
+            None
+        }
+    };
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
+    if let Some(u) = udp.as_mut() {
+        m.sys.net.attach(u, UdpLink::random_id());
+    }
     let nv_path = match o.get(&["--nvram"])? {
         Some(p) => PathBuf::from(p),
         None => library_dir(&o)?.join("maszyna.nvram"),

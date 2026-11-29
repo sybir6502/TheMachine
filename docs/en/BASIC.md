@@ -109,6 +109,9 @@ automatically gets indices 0-10. `DIM` of an existing array is an error.
 | `STR$(n)` | number as a string |
 | `LEFT$(s$,n)` / `RIGHT$(s$,n)` | first / last n characters |
 | `MID$(s$,p[,n])` | n characters from position p (counting from 1); without n – to the end |
+| `INKEY$` | the key pressed, or `""` if none (does not wait) |
+| `NET$` | the oldest network message, or `""` (does not wait); see [Network](#network) |
+| `NET(n)` | network state, see [Network](#network) |
 
 ## Disks
 
@@ -218,6 +221,56 @@ Example – a C major scale with decaying notes (`sw/gama.bas`):
 40 FOR T=1 TO 12:VSYNC:NEXT T:NEXT N
 ```
 
+## Network
+
+Machines on one home network talk to each other over UDP (design and protocol:
+[NETWORK.md](NETWORK.md)). Every Machine needs a station number and a shared network name.
+
+| statement | effect |
+|---|---|
+| `STATION n[,net$]` | saves the station number (1-254; 0 turns the network off) and the network name in the settings memory; kept after power-off |
+| `STATIONS` | lists the stations present on the network; your own with an asterisk, e.g. `1 2* 254` |
+| `NETOPEN p` | opens port p (1-255) for receiving messages |
+| `NETCLOSE p` | closes port p |
+| `NETSEND s,p,t$` | sends a string to port p of station s (255 = everyone) and waits for the acknowledgement (up to about 1 s) |
+
+| function | result |
+|---|---|
+| `NET(0)` | own station number; 0 = network off |
+| `NET(1)` | result of the last operation: 0 success, 1 station not responding, 2 port closed, 3 no such station on the network, 4 network off, 5 invalid arguments, 6 no message |
+| `NET(2)` / `NET(3)` | source / port of the last message received with `NET$` |
+| `NET(4)` | how many messages are waiting |
+| `NET$` | the oldest message from the open ports (up to 80 characters), or `""` |
+
+`NETSEND` does not stop the program on failure: check the result in `NET(1)`.
+A message sent to everyone (station 255) is not acknowledged.
+After `STATION` the network switches over within milliseconds, so `NET(0)` on the same
+line may still show the previous number.
+
+Example: receiving messages on port 5 (`pisze` = writes).
+
+```basic
+10 NETOPEN 5
+20 M$=NET$:IF M$="" THEN 20
+30 PRINT "Stacja";NET(2);"pisze: ";M$:GOTO 20
+```
+
+The `sw/czat.bas` program is a chat between Machines: messages from other stations appear
+while you are typing your own (thanks to `INKEY$`). Running it on two Machines
+(`jestes stacja` = you are station, `W sieci` = on the network, `Do kogo` = to whom,
+`wszystkich` = everyone):
+
+```text
+STATION 1,"DOM"         (on the second Machine: STATION 2,"DOM")
+(type in or load the czat.bas program)
+RUN
+CZAT - jestes stacja 1. W sieci: 1* 2
+Do kogo (255 = do wszystkich)? 2
+Pisz i naciskaj Enter. Pusta linia konczy czat.
+Hi!
+[2] Hello, station 2 here
+```
+
 ## Memory and banks
 
 | area | purpose |
@@ -255,6 +308,7 @@ Pages 5 and up are therefore safe to use.
 | `?ZLA NAZWA LUB ROZMIAR`, `?NAPED PUSTY`, `?NAPED 0-3` | invalid name or size, drive empty, drive must be 0-3 |
 | `?BRAK BIBLIOTEKI DYSKOW` | no disk library on this platform (e.g. a plain in-memory image) |
 | `?BLAD DYSKU`, `?BRAK PROGRAMU`, `?SLOT 0-9`, `?SLOT POZA DYSKIEM` | `SAVE`/`LOAD`: disk error, no program, slot must be 0-9, slot beyond the end of the disk |
+| `?SIEC WYLACZONA`, `?STACJA 0-254` | network off (`STATIONS` without a station number), invalid number in `STATION` |
 
 Inside a program the message is followed by `W LINII n` ("in line n").
 

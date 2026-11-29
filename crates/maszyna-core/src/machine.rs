@@ -28,11 +28,13 @@
 //! $FF60-$FF61        dźwięk zgodny z AY-3-8912: numer rejestru, wartość (patrz devices::sound)
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
 //! $FF52-$FF53        pamięć ustawień (numer stacji, nazwa sieci; patrz devices::nvram)
+//! $FF70-$FF7C        kontroler sieci (patrz devices::net)
 //! ```
 
 use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
+use crate::devices::net::{NetCmd, NetController, MAX_DATA};
 use crate::devices::nvram::Nvram;
 use crate::devices::terminal::TerminalPort;
 use crate::devices::sound::Psg;
@@ -64,6 +66,7 @@ pub struct System<'a, T: Terminal, D: Storage> {
     pub sound: Psg,
     /// Pamięć ustawień – jej zawartość nie zmienia się przy resecie.
     pub nvram: Nvram,
+    pub net: NetController<'a>,
     /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
     /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
     pub keys: u8,
@@ -110,10 +113,11 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.video.reset();
         self.sound.reset();
         self.nvram.reset();
+        self.net.reset();
     }
 
     pub fn irq(&self) -> bool {
-        self.terminal.irq() || self.timer.irq() || self.video.irq()
+        self.terminal.irq() || self.timer.irq() || self.video.irq() || self.net.irq()
     }
 
     fn tick(&mut self, cycles: u32) {
@@ -124,6 +128,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         if self.poll_acc >= TERM_POLL_CYCLES {
             self.poll_acc = 0;
             self.terminal.poll();
+            self.net.poll(&self.nvram);
         }
     }
 
@@ -141,6 +146,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x50 => self.keys,
             0x52..=0x53 => self.nvram.read(off - 0x52),
             0x60..=0x6F => self.sound.read(off - 0x60),
+            0x70..=0x7F => self.net.read(off - 0x70),
             _ => 0xFF,
         }
     }
@@ -193,6 +199,39 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x40..=0x4F => self.video.write(off - 0x40, val),
             0x52..=0x53 => self.nvram.write(off - 0x52, val),
             0x60..=0x6F => self.sound.write(off - 0x60, val),
+            0x70..=0x7F => match self.net.write(off - 0x70, val) {
+                NetCmd::None => {}
+                NetCmd::Send => {
+                    let len = (self.net.len as usize).min(MAX_DATA + 1);
+                    let mut buf = [0u8; MAX_DATA + 1];
+                    for (i, b) in buf[..len].iter_mut().enumerate() {
+                        *b = self.ram[self.phys(self.net.dma.wrapping_add(i as u16))];
+                    }
+                    self.net.send(&buf[..len]);
+                }
+                NetCmd::Recv => {
+                    let base = self.net.dma;
+                    let mut buf = [0u8; MAX_DATA];
+                    let n = match self.net.receive() {
+                        Some(d) => {
+                            buf[..d.len()].copy_from_slice(d);
+                            d.len()
+                        }
+                        None => 0,
+                    };
+                    for (i, b) in buf[..n].iter().enumerate() {
+                        let p = self.phys(base.wrapping_add(i as u16));
+                        self.ram[p] = *b;
+                    }
+                }
+                NetCmd::Table => {
+                    let base = self.net.dma;
+                    for (i, b) in self.net.station_table().iter().enumerate() {
+                        let p = self.phys(base.wrapping_add(i as u16));
+                        self.ram[p] = *b;
+                    }
+                }
+            },
             _ => {}
         }
     }
@@ -261,6 +300,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 video: Video::new(clock_hz),
                 sound: Psg::new(clock_hz),
                 nvram: Nvram::new(),
+                net: NetController::new(),
                 keys: 0,
                 exit_code: None,
                 poll_acc: 0,

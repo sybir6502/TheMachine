@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod disk;
+pub mod net;
 pub mod nvram;
 pub mod term;
 pub mod video;

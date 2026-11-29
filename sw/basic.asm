@@ -10,8 +10,10 @@
 ;  Dyski:
 ;    DISKS  DRIVES  DRIVE d  MOUNT n$,d  UNMOUNT d  MKDISK n$,kb[,e$]
 ;    RMDISK n$  LABEL d,e$
-;  Funkcje liczbowe: RND ABS PEEK USR FRE LEN ASC VAL
-;  Funkcje tekstowe: CHR$ STR$ LEFT$ RIGHT$ MID$
+;  Siec:
+;    STATION n[,siec$]  STATIONS  NETOPEN p  NETCLOSE p  NETSEND s,p,t$
+;  Funkcje liczbowe: RND ABS PEEK USR FRE LEN ASC VAL NET
+;  Funkcje tekstowe: CHR$ STR$ LEFT$ RIGHT$ MID$ INKEY$ NET$
 ;  Operatory: + - * / MOD  = <> < > <= >=  AND OR  ( );  teksty: +  = <> < >
 ;  Zmienne: A-Z (liczby 16 bit), A$-Z$ (teksty do 80 znakow),
 ;           tablice A()-Z() i A$()-Z$() (DIM; bez DIM - indeksy 0..10).
@@ -2386,6 +2388,173 @@ S_PSG   JSR EXPR
         JSR PSGW
         JMP NEXTST
 
+; =====================================================================
+;  Siec
+; =====================================================================
+; STATION n [, siec$] - numer stacji (0 = siec wylaczona) i nazwa sieci
+;  w pamieci ustawien Maszyny (pamietane po wylaczeniu)
+S_STN   JSR EXPR
+        CMPD #254
+        BHI STNBAD
+        LDA #NV_STN
+        STA NVADR
+        STB NVDAT       ; dalej NVADR wskazuje nazwe sieci
+        JSR SKIPSP
+        CMPA #','
+        BNE STN9
+        LEAY 1,Y
+        JSR SEXPR
+        LDB ,X+
+        PSHS B          ; ile znakow nazwy zostalo
+        LDB #16
+STN1    CLRA
+        TST ,S
+        BEQ STN2
+        DEC ,S
+        LDA ,X+
+        CMPA #'a'
+        BLO STN2
+        CMPA #'z'
+        BHI STN2
+        SUBA #$20
+STN2    STA NVDAT
+        DECB
+        BNE STN1
+        LEAS 1,S
+STN9    JMP NEXTST
+STNBAD  LDX #MSTN
+        JMP ERROR
+
+; STATIONS - numery stacji obecnych w sieci, wlasna z gwiazdka
+S_STNS  LDX #DREC
+        STX NDMA
+        LDA #5
+        STA NSTAT
+        TST NRES
+        BEQ STS0
+        LDX #MNOFF
+        JMP ERROR
+STS0    CLR DIDX
+STS1    LDB DIDX
+        LSRB
+        LSRB
+        LSRB
+        LDX #DREC
+        LDA B,X
+        LDB DIDX
+        ANDB #7
+STS2    BEQ STS3
+        LSRA
+        DECB
+        BRA STS2
+STS3    LSRA
+        BCC STS4
+        CLRA
+        LDB DIDX
+        JSR PRNUM
+        LDB DIDX
+        CMPB NMYST
+        BNE STS35
+        LDA #'*'
+        JSR OUTCH
+STS35   LDA #' '
+        JSR OUTCH
+STS4    INC DIDX
+        BNE STS1
+        JSR NEWLINE
+        JMP NEXTST
+
+; NETOPEN p / NETCLOSE p - otwiera / zamyka port do odbioru wiadomosci
+S_NOPEN LDA #3
+        BRA NOC
+S_NCLOS LDA #4
+NOC     PSHS A
+        JSR EXPR
+        STB NPORT
+        PULS A
+        STA NSTAT
+        JMP NEXTST
+
+; NETSEND s, p, t$ - wysyla tekst do portu p stacji s (255 = wszyscy) i czeka
+;  na potwierdzenie. Wynik w NET(1): 0 doszlo, 1 brak odpowiedzi, 2 port
+;  zamkniety, 3 nieznana stacja, 4 siec wylaczona, 5 zle argumenty.
+S_NSEND JSR EXPR
+        STB NDST
+        LDB #','
+        JSR EXPECT
+        JSR EXPR
+        STB NPORT
+        LDB #','
+        JSR EXPECT
+        JSR SEXPR
+        LDB ,X+
+        STX NDMA
+        CLR NLEN
+        STB NLEN+1
+        LDA #1
+        STA NSTAT
+NS1     LDA NSTAT       ; czekaj na potwierdzenie (najwyzej ok. 1 s)
+        BMI NS1
+        JMP NEXTST
+
+; NET(n): 0 numer stacji, 1 wynik ostatniej operacji, 2 nadawca i 3 port
+;  ostatniej wiadomosci z NET$, 4 liczba czekajacych wiadomosci
+F_NET   CMPD #4
+        LBHI ERRIDX
+        LDX #NETREG
+        LDB B,X
+        LDX #$FF00
+        LDB B,X
+        CLRA
+        RTS
+NETREG  FCB NMYST-$FF00,NRES-$FF00,NRXSRC-$FF00,NRXPRT-$FF00,NINCNT-$FF00
+
+; INKEY$ - wcisniety klawisz albo "" (nie czeka)
+F_INKEY JSR CHKBRK
+        BCC FIK1
+        LDX #MBREAK
+        JMP ERROR
+FIK1    LDX STRSP
+        JSR CHKSP8
+        CLR ,X
+        LEAU 1,X
+        TST KCNT
+        BEQ FIK2
+        JSR GETCH
+        STA 1,X
+        INC ,X
+        LEAU 1,U
+FIK2    STU STRSP
+        RTS
+
+; NET$ - najstarsza wiadomosc z otwartych portow albo "" (nie czeka)
+F_NETS  LDX #DBUF
+        STX NDMA
+        LDA #2
+        STA NSTAT
+        LDD NLEN
+        CMPD #SMAX
+        BLS FNS1
+        LDB #SMAX
+FNS1    LDX STRSP
+        PSHS X,B
+        CLRA
+        ADDD #1
+        ADDD STRSP
+        CMPD #STREND
+        LBHI ERRSTR
+        PULS B
+        STB ,X+
+        LDU #DBUF
+        TSTB
+        BEQ FNS3
+FNS2    LDA ,U+
+        STA ,X+
+        DECB
+        BNE FNS2
+FNS3    STX STRSP
+        PULS X,PC
+
 ; SOUND kanal, okres, glosnosc
 ;  kanal 0-2 (A, B, C), okres 0-4095 (czestotliwosc = 125000/okres Hz,
 ;  0 = ton wylaczony), glosnosc 0-15 lub 16 = wedlug obwiedni (ENVELOPE)
@@ -2744,6 +2913,21 @@ STMTAB  FCC "PRINT"
         FCC "PSG"
         FCB 0
         FDB S_PSG
+        FCC "STATIONS"  ; przed STATION (wspolny poczatek)
+        FCB 0
+        FDB S_STNS
+        FCC "STATION"
+        FCB 0
+        FDB S_STN
+        FCC "NETOPEN"
+        FCB 0
+        FDB S_NOPEN
+        FCC "NETCLOSE"
+        FCB 0
+        FDB S_NCLOS
+        FCC "NETSEND"
+        FCB 0
+        FDB S_NSEND
         FCB 0
 
 FUNTAB  FCC "RND"
@@ -2761,6 +2945,9 @@ FUNTAB  FCC "RND"
         FCC "FRE"
         FCB 0
         FDB F_FRE
+        FCC "NET"
+        FCB 0
+        FDB F_NET
         FCB 0
 
 SNFTAB  FCC "LEN"       ; funkcje liczbowe z argumentem tekstowym
@@ -2789,6 +2976,12 @@ SFUNTAB FCC "CHR$"      ; funkcje tekstowe
         FCC "MID$"
         FCB 0
         FDB F_MID
+        FCC "INKEY$"
+        FCB 0
+        FDB F_INKEY
+        FCC "NET$"
+        FCB 0
+        FDB F_NETS
         FCB 0
 
 KTHEN   FCC "THEN"
@@ -2847,6 +3040,10 @@ MSLOT   FCC "?SLOT 0-9"
 MSLOTF  FCC "?SLOT POZA DYSKIEM"
         FCB 0
 MLNUM   FCC "?NUMER LINII 1-32767"
+        FCB 0
+MNOFF   FCC "?SIEC WYLACZONA"
+        FCB 0
+MSTN    FCC "?STACJA 0-254"
         FCB 0
 MTYPE   FCC "?ZLY TYP"
         FCB 0

@@ -17,7 +17,9 @@
 │                                  ├─ DiskController<S> ($FF20, 4 drives, DMA)      │
 │                                  ├─ Timer 50 Hz       ($FF30)                     │
 │                                  ├─ Video             ($FF40, image in a RAM page)│
-│                                  └─ Psg (AY-3-8912)   ($FF60, samples for host)   │
+│                                  ├─ Psg (AY-3-8912)   ($FF60, samples for host)   │
+│                                  ├─ Nvram             ($FF52, settings memory)    │
+│                                  └─ NetController     ($FF70, via impl NetLink)   │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -75,6 +77,7 @@ The program must then provide its own interrupt vectors at `$FFF0-$FFFF`.
 | `$FF52-$FF53` | R/W | settings memory (64 B, non-volatile): byte number, value; see [NETWORK.md](NETWORK.md) |
 | `$FF60` | R/W | sound: register number of the AY-3-8912-compatible chip (0-15) |
 | `$FF61` | R/W | sound: value of the selected register |
+| `$FF70-$FF7C` | R/W | network controller (UDP), see [NETWORK.md](NETWORK.md) |
 
 Sector commands (for the selected drive): `$00` reset buffer pointer and error,
 `$01` read into buffer, `$02` write buffer, `$03` read via DMA, `$04` write via DMA.
@@ -289,6 +292,8 @@ impl maszyna_core::Terminal for Uart {
     fn put(&mut self, b: u8) { /* write */ }
 }
 // Disk: maszyna_core::RamDisk on an image in RAM/flash, or your own BlockDevice / Storage on an SD card (SPI).
+// Network (optional): impl maszyna_core::NetLink over Wi-Fi UDP (Pico 2 W) and m.sys.net.attach(..).
+// Settings memory: m.sys.nvram.load(..) at start-up, write it to flash when m.sys.nvram.take_dirty().
 
 let mut m = maszyna_core::Machine::new(unsafe { &mut RAM }, ROM, Uart(..), disk, 2_000_000);
 loop {

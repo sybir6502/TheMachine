@@ -12,15 +12,29 @@ Progress:
 | stage | scope | status |
 |---|---|---|
 | 1 | settings memory, station number and network name, `N` command | **done** |
-| 2 | network controller, UDP transport, announcements, acknowledgements, a "chat" program | planned |
+| 2 | network controller, UDP transport, announcements, acknowledgements, BASIC commands, the `czat.bas` chat program | **done** |
 | 3 | file server: the SERWER program, network drive on the client | planned |
 | 4 | direct operations with approval | planned |
-| 5 | network commands in BASIC | planned |
+| 5 | more network commands in BASIC (e.g. network drives) | planned |
 | 6 | Pico 2 W: the same protocol over Wi-Fi | when the hardware arrives |
 
 Assumptions:
 
 * **Range:** a home network. Machines on one IP network can see each other.
+* **Running on a PC:** `maszyna run` always attaches the network (UDP, port 6809); it is
+  active when the Machine has a station number. Several Machines can run on one computer,
+  each with its own settings file:
+
+  ```bash
+  maszyna run --disk basic --nvram station1.nvram --station 1 --net DOM
+  maszyna run --disk basic --nvram station2.nvram --station 2 --net DOM
+  ```
+
+  Options: `--net-port N` changes the port (all Machines on a network must use the same one),
+  `--net-bcast ADDRESS` sets the broadcast address (default `255.255.255.255`; when the
+  computer is not connected to any network, `127.255.255.255` works on a single computer).
+  If the Ubuntu firewall (`ufw`) is enabled, allow UDP from the home network, e.g.
+  `sudo ufw allow from 192.168.0.0/16 proto udp`.
 * **Protection:** the network name is enough. Packets with a different name are ignored.
   This protects against mistakes, not against intruders.
 * **Station numbers as in Econet:** 1-254 are stations, 255 means "everyone", 0 means
@@ -90,7 +104,7 @@ Stacja: 5, siec DOM
 >
 ```
 
-## 2. Network packet (UDP, port 6809)
+## 2. Network packet (UDP, port 6809) – done
 
 | field | size | meaning |
 |---|---|---|
@@ -102,28 +116,94 @@ Stacja: 5, siec DOM
 | sequence number | 2 B | to detect repeats |
 | length + data | 2 B + up to 512 B | contents (e.g. one sector) |
 
-* **Announcements:** a station announces itself at start-up and about every 30 s with a
-  message to everyone (UDP broadcast). Every Machine keeps a "station number → IP address"
-  table. When two Machines have the same number, both turn the network off with a message.
+Packet kinds: 1 data, 2 acknowledgement, 3 refusal (reason in the data: 1 = port closed),
+4 "hello" (start-up announcement; other stations reply), 5 "I am" (the reply, and the
+announcement every 30 s). Announcements carry a random Machine identifier (4 B).
+
+On the PC every Machine has two UDP sockets: the shared port 6809 (with `SO_REUSEADDR`, so
+several Machines can listen on it at once) receives broadcasts, and its own socket on a
+random port sends everything and receives packets addressed to this station.
+
+* **Announcements:** a station announces itself at start-up (and after a change of number
+  or network name) and every 30 s with a message to everyone (UDP broadcast); whoever hears
+  the start-up announcement replies at once, so a new station knows the network quickly.
+  Every Machine keeps a "station number → IP address and port" table. A station silent for
+  more than 95 s drops out of the table.
+* **Number conflict:** when two Machines have the same number (they tell each other apart
+  by the identifier), both turn the network off and set the conflict bit. Changing the
+  number (`N`, `STATION`) or command 6 turns the network back on.
 * **Acknowledgements:** a data packet must get an acknowledgement or a refusal within about
   200 ms. Otherwise the controller repeats it up to 3 times and only then reports "station
   not responding". The sequence number lets the receiver skip a repeated packet it has
   already accepted.
 
-## 3. Network controller (`$FF70-$FF7F`)
+## 3. Network controller (`$FF70-$FF7C`) – done
 
-* **Registers:** own station number (a copy from the settings memory); destination station,
-  port, data address (DMA) and length; command; status (ready / busy / packet waiting) and
-  result code; source and length of the received packet; IRQ enable.
-* **Commands:** send, open port (with a receive buffer), close port, read station table.
-* **Ports:** 1-127 for user programs, from 128 system services:
-  128 – file server, 129 – direct operations.
+| address | R/W | meaning |
+|---|---|---|
+| `$FF70` | R | status: b7 sending in progress, b6 packet waiting, b5 network on, b4 number conflict |
+| `$FF70` | W | command (table below) |
+| `$FF71` | R | result of the last command (table below) |
+| `$FF72` | R/W | destination station (255 = everyone) |
+| `$FF73` | R/W | port (1-255) |
+| `$FF74-$FF75` | R/W | data address in memory (DMA, through the MMU) |
+| `$FF76-$FF77` | R/W | length of the data to send (up to 512); after receiving – length received |
+| `$FF78` | R | source of the received packet |
+| `$FF79` | R | port of the received packet |
+| `$FF7A` | R/W | b0 = IRQ while a packet is waiting |
+| `$FF7B` | R | own station number (0 = network off or conflict) |
+| `$FF7C` | R | number of packets waiting (the controller holds 4) |
 
-Sending takes milliseconds rather than an instant as with the disk, so the controller has a
-**"busy" bit**: the program waits for the result or for an interrupt.
+| command | effect |
+|---|---|
+| 1 | send `$FF76` bytes from `$FF74` to station `$FF72`, port `$FF73`; wait until status b7 clears |
+| 2 | receive the oldest packet into `$FF74`; sets `$FF76`, `$FF78`, `$FF79` |
+| 3 / 4 | open / close port `$FF73` |
+| 5 | write the station table to `$FF74`: 32 B, bit n = station n is on the network (own included) |
+| 6 | announce again (clears a number conflict) |
+| 7 | close all ports |
 
-The first test of this stage: a "chat" program that sends typed lines to a chosen station
-and prints whatever arrives.
+| result | meaning |
+|---|---|
+| 0 | success |
+| 1 | station not responding (no acknowledgement after 4 attempts, 200 ms apart) |
+| 2 | refused: port closed at the receiver |
+| 3 | no such station on the network |
+| 4 | network off |
+| 5 | invalid arguments (port 0, length over 512, sending to yourself) |
+| 6 | no packet to receive |
+| 7 | the previous send is still in progress |
+
+Messages to everyone (station 255) are not acknowledged. When the inbox is full the
+receiver does not acknowledge the packet, so the sender repeats it. A repeated packet (same
+sequence number) is acknowledged again but does not enter the inbox twice. A reset of the
+Machine closes the ports and empties the inbox.
+
+Port convention: 1-127 for user programs (the chat uses port 1), from 128 system services:
+128 – file server, 129 – direct operations.
+
+Assembler example (constants from `sw/rom.inc`): sending 6 bytes from `$2000` to station 2,
+port 7.
+
+```asm
+        LDD #$0207
+        STD NDST        ; station 2, port 7
+        LDD #$2000
+        STD NDMA
+        LDD #6
+        STD NLEN
+        LDA #1
+        STA NSTAT       ; send
+WAIT    LDA NSTAT
+        BMI WAIT        ; b7 = still waiting for the acknowledgement
+        LDA NRES        ; 0 = delivered
+```
+
+## 3a. Network in BASIC – done
+
+The `STATION`, `STATIONS`, `NETOPEN`, `NETCLOSE`, `NETSEND` statements and the `NET(n)`,
+`NET$` and `INKEY$` functions are described in [BASIC.md](BASIC.md#network). The
+`sw/czat.bas` program is a chat: messages from others appear while you type your own.
 
 ## 4. File server: network drive
 

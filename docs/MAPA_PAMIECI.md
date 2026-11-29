@@ -210,6 +210,7 @@ Rozkazy i kody błędów opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#rejestry-io).
 | `$FF53` | R/W | pamięć ustawień: wartość bajtu (numer rośnie o 1 po każdym dostępie) |
 | `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
 | `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |
+| `$FF70-$FF7C` | R/W | kontroler sieci: status/rozkaz, wynik, stacja, port, DMA, długość, odebrany pakiet; opis w [SIEC.md](SIEC.md) |
 
 Rejestry układu dźwiękowego opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#dźwięk), a zawartość
 pamięci ustawień (numer stacji, nazwa sieci) – [SIEC.md](SIEC.md#1-pamięć-ustawień-gotowe).
@@ -218,7 +219,9 @@ pamięci ustawień (numer stacji, nazwa sieci) – [SIEC.md](SIEC.md#1-pamięć-
 
 ```text
 $FF00-$FF03  system      $FF30-$FF31  zegar           $FF60-$FF61  dźwięk
-$FF04-$FF07  wolne       $FF32-$FF3F  wolne           $FF62-$FF7F  wolne
+$FF04-$FF07  wolne       $FF32-$FF3F  wolne           $FF62-$FF6F  wolne
+                                                      $FF70-$FF7C  sieć
+                                                      $FF7D-$FF7F  wolne
 $FF08-$FF0B  MMU         $FF40-$FF4C  karta graficzna
 $FF0C-$FF0F  wolne       $FF4D-$FF4F  wolne
 $FF10-$FF12  terminal    $FF50        klawisze

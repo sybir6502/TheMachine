@@ -1,0 +1,36 @@
+10 REM CZAT - ROZMOWA PRZEZ SIEC MASZYN (PORT 1)
+20 IF NET(0)=0 THEN PRINT "Siec wylaczona. Ustaw: STATION numer,nazwa sieci":END
+30 NETOPEN 1
+40 PRINT "CZAT - jestes stacja ";NET(0);". W sieci: ";
+50 STATIONS
+60 INPUT "Do kogo (255 = do wszystkich)";D
+70 PRINT "Pisz i naciskaj Enter. Pusta linia konczy czat."
+80 L$=""
+90 M$=NET$
+100 IF M$<>"" THEN GOSUB 300
+110 K$=INKEY$
+120 IF K$="" THEN 90
+130 K=ASC(K$)
+140 IF K=13 THEN 200
+150 IF K=8 OR K=127 THEN GOSUB 400:GOTO 90
+160 IF K>=32 AND LEN(L$)<70 THEN L$=L$+K$:PRINT K$;
+170 GOTO 90
+200 PRINT
+210 IF L$="" THEN NETCLOSE 1:PRINT "Koniec czatu.":END
+220 NETSEND D,1,L$
+230 IF NET(1)<>0 THEN GOSUB 500
+240 GOTO 80
+300 REM WIADOMOSC PRZYSZLA W TRAKCIE PISANIA
+310 IF L$<>"" THEN PRINT
+320 PRINT "[";NET(2);"] ";M$
+330 PRINT L$;
+340 RETURN
+400 IF L$="" THEN RETURN
+410 L$=LEFT$(L$,LEN(L$)-1):PRINT CHR$(8);" ";CHR$(8);
+420 RETURN
+500 E=NET(1)
+510 IF E=1 THEN PRINT "?stacja ";D;" nie odpowiada"
+520 IF E=2 THEN PRINT "?stacja ";D;" nie ma otwartego czatu"
+530 IF E=3 THEN PRINT "?nie ma stacji ";D;" w sieci"
+540 IF E>3 THEN PRINT "?blad sieci ";E
+550 RETURN

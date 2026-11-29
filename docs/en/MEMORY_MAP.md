@@ -213,6 +213,7 @@ Commands and error codes are described in [ARCHITECTURE.md](ARCHITECTURE.md#io-r
 | `$FF53` | R/W | settings memory: byte value (the number grows by 1 after every access) |
 | `$FF60` | R/W | sound: register number of the AY-3-8912-compatible chip (0-15) |
 | `$FF61` | R/W | sound: value of the selected register |
+| `$FF70-$FF7C` | R/W | network controller: status/command, result, station, port, DMA, length, received packet; see [NETWORK.md](NETWORK.md) |
 
 The sound chip registers are described in [ARCHITECTURE.md](ARCHITECTURE.md#sound).
 
@@ -220,7 +221,9 @@ The sound chip registers are described in [ARCHITECTURE.md](ARCHITECTURE.md#soun
 
 ```text
 $FF00-$FF03  system      $FF30-$FF31  timer           $FF60-$FF61  sound
-$FF04-$FF07  free        $FF32-$FF3F  free            $FF62-$FF7F  free
+$FF04-$FF07  free        $FF32-$FF3F  free            $FF62-$FF6F  free
+                                                      $FF70-$FF7C  network
+                                                      $FF7D-$FF7F  free
 $FF08-$FF0B  MMU         $FF40-$FF4C  video card
 $FF0C-$FF0F  free        $FF4D-$FF4F  free
 $FF10-$FF12  terminal    $FF50        keys
