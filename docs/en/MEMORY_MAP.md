@@ -24,7 +24,7 @@ space into **4 windows of 16 KB** and maps a chosen RAM page into each window.
    $C000 ├──────────────────┤   MMU[3]=3      page  3 │           │
          │ window 3         │ ───────────────►        ├───────────┤
          │ ┌──────────────┐ │                 page  4 │ image     │ ← video card
-   $F000 │ │ ROM (4 KB)   │ │                         ├───────────┤
+   $E000 │ │ ROM (8 KB)   │ │                         ├───────────┤
    $FF00 │ │ I/O          │ │                 page  5 │ free      │
    $FF80 │ │ ROM          │ │                   ...   │ ...       │
    $FFFF └─┴──────────────┴─┘                 page 31 └───────────┘
@@ -64,13 +64,13 @@ Rules followed by the monitor and the sample programs:
 | `$0000-$3FFF` | window 0 → page `MMU[0]` (0 after reset) |
 | `$4000-$7FFF` | window 1 → page `MMU[1]` (1 after reset) |
 | `$8000-$BFFF` | window 2 → page `MMU[2]` (2 after reset) |
-| `$C000-$EFFF` | window 3 → page `MMU[3]` (3 after reset) |
-| `$F000-$FEFF` | monitor ROM when `SYSCTL` b0 = 1 (after reset); otherwise window 3 RAM |
+| `$C000-$DFFF` | window 3 → page `MMU[3]` (3 after reset) |
+| `$E000-$FEFF` | monitor ROM (8 KB) when `SYSCTL` b0 = 1 (after reset); otherwise window 3 RAM |
 | `$FF00-$FF7F` | **device registers** – always; they hide ROM and RAM |
 | `$FF80-$FFFF` | ROM (including the interrupt vectors `$FFF0-$FFFF`) when the ROM is enabled |
 
 Writes to ROM addresses go to the RAM underneath. With the ROM switched off
-(`SYSCTL` = 0) the whole `$F000-$FFFF` area except I/O is RAM, and the program must
+(`SYSCTL` = 0) the whole `$E000-$FFFF` area except I/O is RAM, and the program must
 provide its own interrupt vectors at `$FFF0-$FFFF`.
 
 ## 4. Page 0 as used by the monitor
@@ -82,7 +82,8 @@ provide its own interrupt vectors at `$FFF0-$FFFF`.
 | `$0110-$011D` | 14 B | monitor variables (number buffer, last `D` address, counter, LBA…) |
 | `$0120-$012B` | 12 B | disassembler variables (`U` command) |
 | `$0130-$014F` | 32 B | disassembler operand text |
-| `$0150-$01FF` | 176 B | free |
+| `$0150-$017F` | 48 B | monitor variables: break (Ctrl+B, `C`), arrow scrolling, `U` history |
+| `$0180-$01FF` | 128 B | free |
 | `$0200-$02FF` | 256 B | buffer for the line typed in the monitor |
 | `$0300-$04FF` | 512 B | disk sector buffer (`B` command) |
 | `$0500-$07FF` | 768 B | CPU stack S (top at `$0800`, grows downwards) |
@@ -101,23 +102,26 @@ own address:
 | SWI2 | `$FFF4` | `$0102` | `RTI` |
 | FIRQ | `$FFF6` | `$0104` | `RTI` |
 | IRQ | `$FFF8` | `$0106` | `RTI` |
-| SWI | `$FFFA` | `$0108` | print registers and return to the monitor |
-| NMI | `$FFFC` | `$010A` | `RTI` |
+| SWI | `$FFFA` | `$0108` | print registers and enter the monitor (`C` resumes) |
+| NMI | `$FFFC` | `$010A` | Ctrl+B: `STOP`, registers, monitor (`C` resumes) |
 | RESET | `$FFFE` | – | monitor start (`$F021`) |
 
 Example: the demo and `sw/timer.asm` write the address of their own IRQ handler to
 `$0106` and restore the previous value on exit.
 
-## 5. Monitor ROM (`$F000-$FFFF`)
+## 5. Monitor ROM (`$E000-$FFFF`)
 
 | addresses | contents |
 |---|---|
+| `$E000-$E206` | breaking a program (Ctrl+B, SWI), the `C` command, arrow scrolling, `D` and `U` lines |
+| `$E207-$E40A` | help text |
+| `$E40B-$EFFF` | free (about 3 KB, filled with `$FF`) |
 | `$F000-$F020` | **API jump table** (fixed addresses, table below) |
-| `$F021-$F511` | start (`RESET`), monitor commands, input/output, interrupt handlers |
-| `$F512-$F781` | texts (banner, messages, help) |
-| `$F782-$FB97` | disassembler (`U` command) |
-| `$FB98-$FED3` | disassembler tables: opcodes and mnemonics |
-| `$FED4-$FEFF` | free (44 B, filled with `$FF`) |
+| `$F021-$F4B2` | start (`RESET`), monitor commands, input/output, interrupt handlers |
+| `$F4B3-$F5B6` | texts (banner, messages) |
+| `$F5B7-$F954` | disassembler (`U` command) |
+| `$F955-$FC90` | disassembler tables: opcodes and mnemonics |
+| `$FC91-$FEFF` | free (623 B, filled with `$FF`) |
 | `$FF00-$FF7F` | not visible – the device registers are here |
 | `$FF80-$FFEF` | free |
 | `$FFF0-$FFFF` | interrupt and RESET vectors |

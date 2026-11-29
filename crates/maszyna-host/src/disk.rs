@@ -54,8 +54,8 @@ pub const BOOT_MAGIC: [u8; 2] = *b"M9";
 /// Program zajmuje kolejne sektory od LBA 1; monitor ładuje go poleceniem `B`.
 pub fn boot_image(program: &[u8], load: u16, exec: u16, total_sectors: u32) -> Result<Vec<u8>, String> {
     let n = program.len().div_ceil(SECTOR_SIZE);
-    if load as usize + program.len() > 0xF000 {
-        return Err("program nie mieści się poniżej ROM ($F000)".into());
+    if load as usize + program.len() > 0xE000 {
+        return Err("program nie mieści się poniżej ROM ($E000)".into());
     }
     if (1 + n) as u32 > total_sectors {
         return Err(format!("program ({n} sekt.) nie mieści się na dysku ({total_sectors} sekt.)"));

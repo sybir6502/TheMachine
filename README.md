@@ -22,7 +22,8 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   in 16 colours; the image lives in a RAM page and is shown in a separate window on the PC (`--video`)
 * **Sound** compatible with the AY-3-8912: 3 channels, noise, envelope; on the PC through
   the system audio player (`--sound`) or into a WAV file (`--wav`)
-* **ROM monitor** (4 KB): memory dump and editing, 6809 disassembler, MMU, sector read and
+* **ROM monitor** (8 KB): memory dump and editing, 6809 disassembler, scrolling with the arrow
+  keys, breaking any program with Ctrl+B and continuing it (`C`), MMU, sector read and
   write, booting from disk, SWI trap with register display, an API jump table for programs
 * **Network of Machines** inspired by the BBC Micro's Econet: station numbers kept in a
   non-volatile settings memory, packets over UDP on the home network, BASIC commands and
@@ -183,7 +184,8 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 > Q
 ```
 
-`Ctrl+]` stops the emulator at any time. The `H` command shows the monitor help.
+`Ctrl+]` stops the emulator at any time. `Ctrl+B` breaks the running program and shows where it
+stopped (`C` continues it). The `H` command shows the monitor help.
 
 The disassembler (`U address [count]`) shows instructions from the given address;
 `U` without an address continues where the previous listing ended:
@@ -255,14 +257,16 @@ docs/en/BASIC.md      the MASZYNA BASIC language
 cargo test
 ```
 
-43 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+50 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
 (frequency, envelope, noise), the game with an automatic player, the monitor disassembler
 (every 6809 opcode and every indexed postbyte assembled back), the demo (50 frames per
 second, music, cleanup on exit), the spreadsheet (formulas, functions, copying with
-reference shifting, saving and loading).
+reference shifting, saving and loading), the settings memory, the network (several Machines
+over real UDP, duplicate station numbers, the BASIC chat), and breaking a program with Ctrl+B,
+continuing it and scrolling with the arrow keys in the monitor.
 
 Checking that the core builds for a microcontroller (Cortex-M0+, as in the RP2040):
 
@@ -297,7 +301,8 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
   w 16 kolorach; obraz w stronie RAM, na PC w osobnym oknie (`--video`)
 * **Dźwięk** zgodny z AY-3-8912: 3 kanały, szum, obwiednia; na PC przez systemowy
   odtwarzacz (`--sound`) lub do pliku WAV (`--wav`)
-* **Monitor w ROM** (4 KB): zrzut i edycja pamięci, deasembler 6809, MMU, odczyt i zapis sektorów,
+* **Monitor w ROM** (8 KB): zrzut i edycja pamięci, deasembler 6809, przewijanie strzałkami,
+  przerwanie dowolnego programu Ctrl+B i jego wznowienie (`C`), MMU, odczyt i zapis sektorów,
   start z dysku, pułapka SWI z podglądem rejestrów, tablica wywołań API dla programów
 * **Sieć Maszyn** wzorowana na Econecie z BBC Micro: numery stacji w nieulotnej pamięci
   ustawień, pakiety UDP w sieci domowej, polecenia BASIC-a i program do czatu
@@ -457,7 +462,8 @@ F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
 > Q
 ```
 
-`Ctrl+]` kończy emulator w dowolnym momencie. Polecenie `H` wyświetla pomoc monitora.
+`Ctrl+]` kończy emulator w dowolnym momencie. `Ctrl+B` przerywa działający program i pokazuje,
+gdzie stanął (`C` go wznawia). Polecenie `H` wyświetla pomoc monitora.
 
 Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu wyświetla dalszy ciąg:
 
@@ -527,14 +533,16 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-43 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+50 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
 dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deasembler monitora
 (każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem), demo
 (50 klatek na sekundę, muzyka, sprzątanie po wyjściu), arkusz (formuły, funkcje, kopiowanie
-z przesuwaniem odwołań, zapis i wczytanie).
+z przesuwaniem odwołań, zapis i wczytanie), pamięć ustawień, sieć (kilka Maszyn przez prawdziwe
+UDP, powtórzony numer stacji, czat w BASIC-u) oraz przerwanie programu Ctrl+B, wznowienie
+i przewijanie strzałkami w monitorze.
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

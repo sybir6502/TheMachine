@@ -7,7 +7,7 @@
 //! $4000-$7FFF  okno 1  -> strona wg MMU[1]         (po resecie 1)
 //! $8000-$BFFF  okno 2  -> strona wg MMU[2]         (po resecie 2)
 //! $C000-$FFFF  okno 3  -> strona wg MMU[3]         (po resecie 3)
-//! $F000-$FFFF  ROM (4 KB), gdy SYSCTL.b0 = 1 (zapis trafia do RAM pod spodem)
+//! $E000-$FFFF  ROM (do 8 KB, wyrównany do końca), gdy SYSCTL.b0 = 1 (zapis trafia do RAM pod spodem)
 //! $FF00-$FF7F  urządzenia wejścia/wyjścia (zawsze)
 //! ```
 //!
@@ -45,8 +45,9 @@ use crate::devices::{DiskRecord, Storage, Terminal, RECORD_SIZE, SECTOR_SIZE};
 pub const PAGE_SIZE: usize = 0x4000;
 pub const IO_BASE: u16 = 0xFF00;
 pub const IO_END: u16 = 0xFF7F;
-pub const ROM_BASE: u16 = 0xF000;
-pub const ROM_SIZE: usize = 0x1000;
+/// Początek pełnego (8 KB) ROM-u; krótszy ROM zaczyna się wyżej, tak by kończył się na $FFFF.
+pub const ROM_BASE: u16 = 0xE000;
+pub const ROM_SIZE: usize = 0x2000;
 pub const MACHINE_ID: u8 = b'M';
 
 /// Co kilka cykli sprawdzać wejście terminala (dla przerwań).
@@ -56,6 +57,7 @@ const TERM_POLL_CYCLES: u32 = 2000;
 pub struct System<'a, T: Terminal, D: Storage> {
     ram: &'a mut [u8],
     rom: &'a [u8],
+    rom_base: u32,
     pages: usize,
     pub mmu: [u8; 4],
     pub rom_enabled: bool,
@@ -243,9 +245,8 @@ impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
         if (IO_BASE..=IO_END).contains(&addr) {
             return self.io_read(addr);
         }
-        if self.rom_enabled && addr >= ROM_BASE {
-            let off = (addr - ROM_BASE) as usize;
-            return self.rom.get(off).copied().unwrap_or(0xFF);
+        if self.rom_enabled && addr as u32 >= self.rom_base {
+            return self.rom[(addr as u32 - self.rom_base) as usize];
         }
         self.ram[self.phys(addr)]
     }
@@ -279,18 +280,19 @@ pub struct Machine<'a, T: Terminal, D: Storage> {
 
 impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
     /// `ram` – co najmniej 64 KB (4 strony), wielokrotność 16 KB;
-    /// `rom` – do 4 KB, odwzorowany od $F000;
+    /// `rom` – do 8 KB, odwzorowany tak, by kończył się na $FFFF (8 KB = od $E000);
     /// `clock_hz` – nominalne taktowanie (dla zegara 50 Hz).
     pub fn new(ram: &'a mut [u8], rom: &'a [u8], terminal: T, disk: D, clock_hz: u32) -> Self {
         assert!(ram.len() >= 4 * PAGE_SIZE && ram.len().is_multiple_of(PAGE_SIZE), "RAM: min. 64 KB, wielokrotność 16 KB");
         assert!(ram.len() <= 256 * PAGE_SIZE, "RAM: maks. 4 MB");
-        assert!(rom.len() <= ROM_SIZE, "ROM: maks. 4 KB");
+        assert!(rom.len() <= ROM_SIZE, "ROM: maks. 8 KB");
         let pages = ram.len() / PAGE_SIZE;
         let mut m = Machine {
             cpu: Cpu::new(),
             sys: System {
                 ram,
                 rom,
+                rom_base: 0x10000 - rom.len() as u32,
                 pages,
                 mmu: [0, 1, 2, 3],
                 rom_enabled: true,

@@ -41,6 +41,7 @@ pub fn save_png(path: &Path, frame: &[u32], w: usize, h: usize) -> std::io::Resu
 struct KeyForwarder {
     tx: Sender<u8>,
     quit: Arc<AtomicBool>,
+    brk: Arc<AtomicBool>,
     ctrl: bool,
     /// Stan klawiszy dla rejestru $FF50.
     keys: Arc<AtomicU8>,
@@ -93,6 +94,14 @@ impl minifb::InputCallback for KeyForwarder {
             Key::Down => b"\x1b[B",
             Key::Right => b"\x1b[C",
             Key::Left => b"\x1b[D",
+            Key::B if self.ctrl => {
+                self.brk.store(true, Ordering::SeqCst); // Ctrl+B: przerwanie programu (NMI)
+                return;
+            }
+            Key::Pause => {
+                self.brk.store(true, Ordering::SeqCst);
+                return;
+            }
             Key::RightBracket if self.ctrl => {
                 self.quit.store(true, Ordering::SeqCst); // Ctrl+] jak w terminalu
                 return;
@@ -163,7 +172,7 @@ pub struct VideoWindow {
 
 impl VideoWindow {
     /// Otwiera okno. Klawisze trafiają do `keys`; Ctrl+] i zamknięcie okna ustawiają `quit`.
-    pub fn open(scale: usize, keys: Sender<u8>, quit: Arc<AtomicBool>) -> Result<Self, String> {
+    pub fn open(scale: usize, keys: Sender<u8>, quit: Arc<AtomicBool>, brk: Arc<AtomicBool>) -> Result<Self, String> {
         let scale = scale.clamp(1, 8);
         let create = || {
             minifb::Window::new("Maszyna 6809", FRAME_W * scale, FRAME_H * scale, minifb::WindowOptions::default())
@@ -179,7 +188,7 @@ impl VideoWindow {
         }
         .map_err(window_error)?;
         let state = Arc::new(AtomicU8::new(0));
-        window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, ctrl: false, keys: state.clone() }));
+        window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, brk, ctrl: false, keys: state.clone() }));
         Ok(VideoWindow { window, keys: state, was_active: false, frame: Vec::new(), scaled: Vec::new(), scale })
     }
 

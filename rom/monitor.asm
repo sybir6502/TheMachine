@@ -1,5 +1,5 @@
 ; =====================================================================
-;  MONITOR MASZYNY 6809  (ROM 4 KB, $F000-$FFFF, z dziura I/O $FF00-$FF7F)
+;  MONITOR MASZYNY 6809  (ROM 8 KB, $E000-$FFFF, z dziura I/O $FF00-$FF7F)
 ; =====================================================================
 ;
 ;  Polecenia (liczby szesnastkowo):
@@ -13,6 +13,9 @@
 ;    W lba adr         zapis sektora z adresu na dysk
 ;    B                 start systemu z dysku (sektor 0)
 ;    I                 informacje o maszynie
+;    N [nr [siec]]     numer stacji i nazwa sieci
+;    C                 kontynuacja programu przerwanego Ctrl+B (NMI) lub SWI
+;    strzalki gora/dol (na pustej linii, po D lub U) - przewijanie
 ;    Q                 wyjscie z emulatora
 ;    H lub ?           pomoc
 ;
@@ -66,9 +69,21 @@ DAPB    EQU $0129       ;  bajt trybu indeksowego / lista rejestrow
 DACNT   EQU $012A
 DAFLG   EQU $012B
 OPBUF   EQU $0130       ;  tekst argumentu (32 bajty)
+CURU    EQU $0150       ; U: poczatek ostatnio wypisanego rozkazu
+CURD    EQU $0152       ; D: poczatek ostatnio wypisanej linii
+MONSTK  EQU $0154       ; szczyt stosu monitora; po przerwaniu - ramka programu
+LASTC   EQU $0156       ; ostatnie polecenie (strzalki dzialaja po D i U)
+PVTRY   EQU $0157       ; szukanie poprzedniego rozkazu
+PVX     EQU $0159
+PVD     EQU $015B
+SNDMIX  EQU $015D       ; rejestr 7 dzwieku sprzed przerwania
+HIDX    EQU $015E       ; U: historia 16 pokazanych rozkazow (indeks,
+UHIST   EQU $0160       ;  adresy $0160-$017F) - do dokladnego cofania
 LINEBUF EQU $0200
 SECBUF  EQU $0300
 STACK   EQU $0800
+PSGSEL  EQU $FF60
+PSGDAT  EQU $FF61
 
 BOOTMAG EQU $4D39       ; "M9" - sygnatura sektora startowego
 
@@ -107,16 +122,17 @@ RESET   LDS #STACK
         STX SWI2V
         STX FIRQV
         STX IRQV
-        STX NMIV
         LDX #BRKPT
         STX SWIV
+        LDX #NMIBRK     ; Ctrl+B: przerwanie programu
+        STX NMIV
         LDX #USERORG
         STX LASTAD
         STX LASTU
         LDX #BANNER
         JSR PUTS
         JSR CMD_I
-WARM    LDS #STACK
+WARM    JMP WARM2
 MAIN    LDX #PROMPT
         JSR PUTS
         LDX #LINEBUF
@@ -134,13 +150,14 @@ FINDCMD TST ,Y
         BEQ FOUND
         LEAY 3,Y
         BRA FINDCMD
-FOUND   JSR [1,Y]
+FOUND   STA LASTC
+        JSR [1,Y]
         BRA MAIN
 UNKNOWN CMPA #'?'&$DF
         BEQ HELPJ
 ERROR   LDX #ERRMSG
         JSR PUTS
-        LDS #STACK
+        LDS MONSTK
         BRA MAIN
 HELPJ   JSR HELP
         BRA MAIN
@@ -169,6 +186,8 @@ CMDTAB  FCB 'D'
         FDB CMD_I
         FCB 'N'
         FDB CMD_N
+        FCB 'C'
+        FDB CMD_C
         FCB 'Q'
         FDB CMD_Q
         FCB 'H'
@@ -188,32 +207,8 @@ CD0     JSR GETHEX
         LDD #$80
 CD1     STD CNT
         LDY LASTAD
-CDLINE  TFR Y,D
-        JSR PUTHEX4
-        LDA #':'
-        JSR PUTC
-        LDB #16
-CDB     LDA #' '
-        JSR PUTC
-        LDA ,Y+
-        JSR PUTHEX
-        DECB
-        BNE CDB
-        LEAY -16,Y
-        LDA #' '
-        JSR PUTC
-        JSR PUTC
-        LDB #16
-CDA     LDA ,Y+
-        CMPA #' '
-        BLO CDDOT
-        CMPA #$7E
-        BLS CDOK
-CDDOT   LDA #'.'
-CDOK    JSR PUTC
-        DECB
-        BNE CDA
-        JSR CRLF
+CDLINE  STY CURD
+        JSR DLINE
         LDD CNT
         SUBD #16
         BLS CDEND
@@ -434,29 +429,6 @@ HELP    LDX #HELPMSG
 ; =====================================================================
 ;  Pulapka SWI: wypisanie rejestrow i powrot do monitora
 ; =====================================================================
-BRKPT   LDX #BRKMSG
-        JSR PUTS
-        LDX #REGNAME
-        TFR S,U         ; U -> ramka stosu (CC,A,B,DP,X,Y,U,PC)
-BR1     LDA ,X
-        BEQ BR3
-        JSR PUTS        ; nazwa rejestru, X -> za nia, potem bajt rozmiaru
-        LDA ,X+
-        CMPA #2
-        BEQ BR2
-        LDA ,U+
-        JSR PUTHEX
-        BRA BR1
-BR2     LDD ,U++
-        JSR PUTHEX4
-        BRA BR1
-BR3     LDX #SMSG
-        JSR PUTS
-        TFR S,D
-        ADDD #12
-        JSR PUTHEX4
-        JSR CRLF
-        JMP WARM
 
 ; =====================================================================
 ;  Procedury wejscia/wyjscia
@@ -559,6 +531,8 @@ GL1     JSR GETC
         BEQ GLBS
         CMPA #127
         BEQ GLBS
+        CMPA #27
+        LBEQ GLESC
         CMPA #' '
         BLO GL1
         CMPB MAXLEN
@@ -729,6 +703,9 @@ BOOTMSG FCC "Start od $"
 BRKMSG  FCB 13,10
         FCC "SWI"
         FCB 0
+STOPMSG FCB 13,10
+        FCC "STOP"
+        FCB 0
 REGNAME FCC " CC="
         FCB 0,1
         FCC " A="
@@ -748,30 +725,6 @@ REGNAME FCC " CC="
         FCB 0
 SMSG    FCC " S="
         FCB 0
-HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
-        FCB 13,10
-        FCC "U [adr [ile]]   deasembler (ile rozkazow)"
-        FCB 13,10
-        FCC "E adr bb ..     wpisz bajty"
-        FCB 13,10
-        FCC "F adr ile bb    wypelnij"
-        FCB 13,10
-        FCC "G adr           uruchom (JSR)"
-        FCB 13,10
-        FCC "M [okno strona] MMU (okna 0-3, strony 16 KB)"
-        FCB 13,10
-        FCC "L lba adr       czytaj sektor"
-        FCB 13,10
-        FCC "W lba adr       zapisz sektor"
-        FCB 13,10
-        FCC "B               start z dysku"
-        FCB 13,10
-        FCC "I               informacje"
-        FCB 13,10
-        FCC "N [nr [siec]]   numer stacji, nazwa sieci"
-        FCB 13,10
-        FCC "Q               wyjscie z emulatora"
-        FCB 13,10,0
 ; =====================================================================
 ;  U [adr [ile]] - deasembler: ile rozkazow (domyslnie $10) od adresu.
 ;  Bez adresu - dalej od miejsca, gdzie skonczylo poprzednie U.
@@ -785,41 +738,7 @@ CU0     JSR GETHEX
         LDD #$10
 CU1     STD CNT
         LDX LASTU
-CU2     PSHS X
-        JSR DIS1        ; X -> nastepny rozkaz, OPBUF = argument
-        STX LASTU
-        PULS Y          ; Y = poczatek rozkazu
-        TFR Y,D
-        JSR PUTHEX4
-        LDA #' '
-        JSR PUTC
-        JSR PUTC
-        LDB #6          ; bajty rozkazu (maks. 5), pole szerokosci 16
-CU3     CMPY LASTU
-        BHS CU4
-        LDA ,Y+
-        JSR PUTHEX
-        LDA #' '
-        JSR PUTC
-        DECB
-        BRA CU3
-CU4     LDA #' '        ; dopelnienie pola bajtow
-        JSR PUTC
-        JSR PUTC
-        JSR PUTC
-        DECB
-        BNE CU4
-        LDB DAMN        ; mnemonik, dopelniony do 6 znakow
-        JSR PUTMN
-CU5     LDA #' '
-        JSR PUTC
-        INCB
-        CMPB #6
-        BLO CU5
-        LDX #OPBUF
-        JSR PUTS
-        JSR CRLF
-        LDX LASTU
+CU2     JSR ULINE
         LDD CNT
         SUBD #1
         STD CNT
@@ -1330,6 +1249,278 @@ DANAMES FCB '?','?','?'+$80,'N','E','G'+$80,'C','O','M'+$80,'L','S','R'+$80
         FCB 'C','M','P','S'+$80
 
 ROMEND  EQU *
+
+; =====================================================================
+;  Druga czesc ROM ($E000-$EFFF)
+; =====================================================================
+        ORG $E000
+
+WARM2   LDX #STACK      ; powrot do monitora: koniec ewentualnego przerwania
+        STX MONSTK
+        TFR X,S
+        CLR LASTC
+        JMP MAIN
+
+; ---------------------------------------------------------------------
+;  Przerwanie programu: SWI (pulapka) albo NMI (Ctrl+B).
+;  Ramka z rejestrami zostaje na stosie programu; monitor pracuje dalej
+;  na stosie ponizej niej, wiec niczego programowi nie niszczy, a C
+;  wznawia program dokladnie w miejscu przerwania.
+; ---------------------------------------------------------------------
+BRKPT   LDX #BRKMSG
+        BRA BRK0
+NMIBRK  LDX #STOPMSG
+BRK0    LDD MONSTK
+        CMPD #STACK
+        BNE BRK1        ; przerwanie w trakcie przerwania - dzwiek juz wylaczony
+        LDA #7          ; wycisz dzwiek, zapamietaj ustawienie
+        STA PSGSEL
+        LDA PSGDAT
+        STA SNDMIX
+        LDA #$3F
+        STA PSGDAT
+BRK1    STS MONSTK
+        JSR PUTS
+        LDX #REGNAME
+        LDU MONSTK      ; U -> ramka stosu (CC,A,B,DP,X,Y,U,PC)
+BR1     LDA ,X
+        BEQ BR3
+        JSR PUTS        ; nazwa rejestru, X -> za nia, potem bajt rozmiaru
+        LDA ,X+
+        CMPA #2
+        BEQ BR2
+        LDA ,U+
+        JSR PUTHEX
+        BRA BR1
+BR2     LDD ,U++
+        JSR PUTHEX4
+        BRA BR1
+BR3     LDX #SMSG
+        JSR PUTS
+        LDD MONSTK
+        ADDD #12
+        JSR PUTHEX4
+        JSR CRLF
+        CLR LASTC
+        LDS MONSTK
+        JMP MAIN
+
+; C - kontynuacja przerwanego programu
+CMD_C   LDX MONSTK
+        CMPX #STACK
+        LBEQ ERROR      ; nic nie przerwano
+        LDD #STACK
+        STD MONSTK
+        LDA #7          ; przywroc dzwiek
+        STA PSGSEL
+        LDA SNDMIX
+        STA PSGDAT
+        TFR X,S
+        RTI
+
+; ---------------------------------------------------------------------
+;  Strzalki w GETLINE: ESC [ A (gora) / ESC [ B (dol).
+;  Na pustej linii polecen, po D lub U, przewijaja wydruk.
+; ---------------------------------------------------------------------
+GLESC   JSR GETC
+        CMPA #'['
+        LBNE GL1
+        JSR GETC
+        TSTB
+        LBNE GL1        ; linia niepusta - pomin
+        PSHS X
+        BSR SCROLL
+        PULS X
+        CLRB
+        JMP GL1
+
+SCROLL  LDB LASTC
+        CMPB #'U'
+        BEQ SCU
+        CMPB #'D'
+        BNE SCX
+        LDY CURD
+        CMPA #'B'
+        BEQ SD1
+        CMPA #'A'
+        BNE SCX
+        LEAY -32,Y
+SD1     LEAY 16,Y
+        BSR SCRCR
+        STY CURD
+        JSR DLINE
+        STY LASTAD
+        BRA SCP
+SCU     CMPA #'B'
+        BEQ SU1
+        CMPA #'A'
+        BNE SCX
+        BSR PREVI
+        BRA SU2
+SU1     LDX LASTU
+SU2     BSR SCRCR
+        JSR ULINE
+SCP     LDX #PROMPT
+        JMP PUTS
+SCX     RTS
+
+SCRCR   PSHS A          ; powrot na poczatek linii (nadpisanie znaku zachety)
+        LDA #13
+        JSR PUTC
+        PULS A,PC
+
+; PREVI: X = poczatek rozkazu poprzedzajacego CURU.
+;  Najpierw historia: rozkaz juz pokazany, ktory konczy sie na CURU.
+;  Inaczej zgadywanie - dlugosc rozkazow jest zmienna, wiec probujemy
+;  deasemblowac od CURU-16, CURU-15, ... i bierzemy pierwszy start, ktorego
+;  rozkazy (bez nieznanych kodow) trafiaja dokladnie w CURU.
+PREVI   LDB #15
+PH1     PSHS B
+        ASLB
+        LDU #UHIST
+        LDX B,U
+        STX PVX
+        JSR DIS1
+        PULS B
+        CMPX CURU
+        BNE PH2
+        TST DAMN
+        BEQ PH2
+        LDX PVX
+        RTS
+PH2     DECB
+        BPL PH1
+        LDD CURU
+        SUBD #16
+        STD PVTRY
+PV1     LDX PVTRY
+PV2     STX PVX
+        JSR DIS1        ; X -> nastepny rozkaz
+        TST DAMN
+        BEQ PVNXT       ; nieznany kod - to nie ten start
+        CMPX CURU
+        BEQ PVOK
+        TFR X,D         ; jeszcze przed CURU?
+        SUBD PVTRY
+        STD PVD
+        LDD CURU
+        SUBD PVTRY
+        CMPD PVD
+        BHI PV2
+PVNXT   LDX PVTRY       ; przeskoczylismy - zacznij bajt dalej
+        LEAX 1,X
+        STX PVTRY
+        CMPX CURU
+        BNE PV1
+        LEAX -1,X       ; nic nie pasuje: bajt wczesniej
+        RTS
+PVOK    LDX PVX
+        RTS
+
+; DLINE: Y = adres; wypisuje 16 bajtow (szesnastkowo i jako znaki), Y += 16
+DLINE   TFR Y,D
+        JSR PUTHEX4
+        LDA #':'
+        JSR PUTC
+        LDB #16
+CDB     LDA #' '
+        JSR PUTC
+        LDA ,Y+
+        JSR PUTHEX
+        DECB
+        BNE CDB
+        LEAY -16,Y
+        LDA #' '
+        JSR PUTC
+        JSR PUTC
+        LDB #16
+CDA     LDA ,Y+
+        CMPA #' '
+        BLO CDDOT
+        CMPA #$7E
+        BLS CDOK
+CDDOT   LDA #'.'
+CDOK    JSR PUTC
+        DECB
+        BNE CDA
+        JSR CRLF
+        RTS
+
+; ULINE: X = adres; wypisuje jeden rozkaz; X = LASTU = nastepny, CURU = ten
+ULINE   STX CURU
+        LDB HIDX        ; zapamietaj adres w historii
+        INCB
+        ANDB #15
+        STB HIDX
+        ASLB
+        LDU #UHIST
+        STX B,U
+        JSR DIS1        ; X -> nastepny rozkaz, OPBUF = argument
+        STX LASTU
+        LDY CURU        ; Y = poczatek rozkazu
+        TFR Y,D
+        JSR PUTHEX4
+        LDA #' '
+        JSR PUTC
+        JSR PUTC
+        LDB #6          ; bajty rozkazu (maks. 5), pole szerokosci 16
+CU3     CMPY LASTU
+        BHS CU4
+        LDA ,Y+
+        JSR PUTHEX
+        LDA #' '
+        JSR PUTC
+        DECB
+        BRA CU3
+CU4     LDA #' '        ; dopelnienie pola bajtow
+        JSR PUTC
+        JSR PUTC
+        JSR PUTC
+        DECB
+        BNE CU4
+        LDB DAMN        ; mnemonik, dopelniony do 6 znakow
+        JSR PUTMN
+CU5     LDA #' '
+        JSR PUTC
+        INCB
+        CMPB #6
+        BLO CU5
+        LDX #OPBUF
+        JSR PUTS
+        JSR CRLF
+        LDX LASTU
+        RTS
+
+HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
+        FCB 13,10
+        FCC "U [adr [ile]]   deasembler (ile rozkazow)"
+        FCB 13,10
+        FCC "E adr bb ..     wpisz bajty"
+        FCB 13,10
+        FCC "F adr ile bb    wypelnij"
+        FCB 13,10
+        FCC "G adr           uruchom (JSR)"
+        FCB 13,10
+        FCC "M [okno strona] MMU (okna 0-3, strony 16 KB)"
+        FCB 13,10
+        FCC "L lba adr       czytaj sektor"
+        FCB 13,10
+        FCC "W lba adr       zapisz sektor"
+        FCB 13,10
+        FCC "B               start z dysku"
+        FCB 13,10
+        FCC "I               informacje"
+        FCB 13,10
+        FCC "N [nr [siec]]   numer stacji, nazwa sieci"
+        FCB 13,10
+        FCC "C               kontynuuj program (po Ctrl+B lub SWI)"
+        FCB 13,10
+        FCC "Q               wyjscie z emulatora"
+        FCB 13,10
+        FCC "Ctrl+B przerywa program; strzalki po D/U przewijaja"
+        FCB 13,10,0
+
+ROM2END EQU *
 
 ; =====================================================================
 ;  Wektory

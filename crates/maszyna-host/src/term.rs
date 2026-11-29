@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 /// Ctrl+] – zakończenie emulatora (jak w telnet).
 pub const QUIT_KEY: u8 = 0x1D;
+/// Ctrl+B – przerwanie programu (NMI); monitor pokazuje, gdzie program stanął.
+pub const BREAK_KEY: u8 = 0x02;
 
 /// Terminal na stdin/stdout. W trybie interaktywnym przełącza konsolę w tryb surowy.
 pub struct ConsoleTerminal {
@@ -16,6 +18,8 @@ pub struct ConsoleTerminal {
     tx: Sender<u8>,
     out: Vec<u8>,
     pub quit: Arc<AtomicBool>,
+    /// Ustawiane przez Ctrl+B; pętla emulatora zgłasza wtedy NMI.
+    pub brk: Arc<AtomicBool>,
     pub eof: bool,
     stdin_closed: Arc<AtomicBool>,
     raw: bool,
@@ -27,7 +31,8 @@ impl ConsoleTerminal {
         let quit = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let stdin_closed = Arc::new(AtomicBool::new(false));
-        let (q, closed, tx_in) = (quit.clone(), stdin_closed.clone(), tx.clone());
+        let brk = Arc::new(AtomicBool::new(false));
+        let (q, closed, tx_in, br) = (quit.clone(), stdin_closed.clone(), tx.clone(), brk.clone());
         std::thread::spawn(move || {
             let tx = tx_in;
             let mut stdin = std::io::stdin().lock();
@@ -37,13 +42,17 @@ impl ConsoleTerminal {
                     q.store(true, Ordering::SeqCst);
                     break;
                 }
+                if b[0] == BREAK_KEY {
+                    br.store(true, Ordering::SeqCst);
+                    continue;
+                }
                 if tx.send(b[0]).is_err() {
                     break;
                 }
             }
             closed.store(true, Ordering::SeqCst);
         });
-        ConsoleTerminal { rx, tx, out: Vec::new(), quit, eof: false, stdin_closed, raw }
+        ConsoleTerminal { rx, tx, out: Vec::new(), quit, brk, eof: false, stdin_closed, raw }
     }
 
     /// Dodatkowe źródło znaków (np. klawiatura okna graficznego).

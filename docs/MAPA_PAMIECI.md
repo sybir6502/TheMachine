@@ -24,7 +24,7 @@ procesora na **4 okna po 16 KB** i do każdego okna włącza wybraną stronę RA
    $C000 ├──────────────────┤   MMU[3]=3      strona  3 │           │
          │ okno 3           │ ───────────────►          ├───────────┤
          │ ┌──────────────┐ │                 strona  4 │ obraz     │ ← karta graficzna
-   $F000 │ │ ROM (4 KB)   │ │                           ├───────────┤
+   $E000 │ │ ROM (8 KB)   │ │                           ├───────────┤
    $FF00 │ │ I/O          │ │                 strona  5 │ wolna     │
    $FF80 │ │ ROM          │ │                    ...    │ ...       │
    $FFFF └─┴──────────────┴─┘                 strona 31 └───────────┘
@@ -62,13 +62,13 @@ Zasady, których trzymają się monitor i programy przykładowe:
 | `$0000-$3FFF` | okno 0 → strona `MMU[0]` (po resecie 0) |
 | `$4000-$7FFF` | okno 1 → strona `MMU[1]` (po resecie 1) |
 | `$8000-$BFFF` | okno 2 → strona `MMU[2]` (po resecie 2) |
-| `$C000-$EFFF` | okno 3 → strona `MMU[3]` (po resecie 3) |
-| `$F000-$FEFF` | ROM monitora, gdy `SYSCTL` b0 = 1 (po resecie); inaczej RAM okna 3 |
+| `$C000-$DFFF` | okno 3 → strona `MMU[3]` (po resecie 3) |
+| `$E000-$FEFF` | ROM monitora (8 KB), gdy `SYSCTL` b0 = 1 (po resecie); inaczej RAM okna 3 |
 | `$FF00-$FF7F` | **rejestry urządzeń** – zawsze, przesłaniają ROM i RAM |
 | `$FF80-$FFFF` | ROM (w tym wektory przerwań `$FFF0-$FFFF`), gdy ROM jest włączony |
 
 Zapisy pod adresy ROM-u trafiają do RAM-u leżącego pod spodem. Po wyłączeniu ROM-u
-(`SYSCTL` = 0) cały obszar `$F000-$FFFF` poza I/O jest RAM-em i program musi sam
+(`SYSCTL` = 0) cały obszar `$E000-$FFFF` poza I/O jest RAM-em i program musi sam
 umieścić wektory przerwań pod `$FFF0-$FFFF`.
 
 ## 4. Strona 0 według monitora
@@ -80,7 +80,8 @@ umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$0110-$011D` | 14 B | zmienne monitora (bufor liczby, ostatni adres `D`, licznik, LBA…) |
 | `$0120-$012B` | 12 B | zmienne deasemblera (polecenie `U`) |
 | `$0130-$014F` | 32 B | tekst argumentu deasemblera |
-| `$0150-$01FF` | 176 B | wolne |
+| `$0150-$017F` | 48 B | zmienne monitora: przerwanie (Ctrl+B, `C`), przewijanie strzałkami, historia `U` |
+| `$0180-$01FF` | 128 B | wolne |
 | `$0200-$02FF` | 256 B | bufor linii wpisywanej w monitorze |
 | `$0300-$04FF` | 512 B | bufor sektora dysku (polecenie `B`) |
 | `$0500-$07FF` | 768 B | stos procesora S (szczyt `$0800`, rośnie w dół) |
@@ -98,23 +99,26 @@ przez wektor w RAM-ie, więc program może podmienić obsługę przerwania, wpis
 | SWI2 | `$FFF4` | `$0102` | `RTI` |
 | FIRQ | `$FFF6` | `$0104` | `RTI` |
 | IRQ | `$FFF8` | `$0106` | `RTI` |
-| SWI | `$FFFA` | `$0108` | wypisanie rejestrów i powrót do monitora |
-| NMI | `$FFFC` | `$010A` | `RTI` |
+| SWI | `$FFFA` | `$0108` | wypisanie rejestrów i przejście do monitora (`C` wznawia) |
+| NMI | `$FFFC` | `$010A` | Ctrl+B: `STOP`, rejestry, monitor (`C` wznawia) |
 | RESET | `$FFFE` | – | start monitora (`$F021`) |
 
 Przykład: demo i program `sw/timer.asm` wpisują pod `$0106` adres własnej obsługi IRQ,
 a przy wyjściu przywracają poprzednią wartość.
 
-## 5. ROM monitora (`$F000-$FFFF`)
+## 5. ROM monitora (`$E000-$FFFF`)
 
 | adresy | zawartość |
 |---|---|
+| `$E000-$E206` | przerwanie programu (Ctrl+B, SWI), polecenie `C`, przewijanie strzałkami, linie `D` i `U` |
+| `$E207-$E40A` | tekst pomocy |
+| `$E40B-$EFFF` | wolne (ok. 3 KB, wypełnione `$FF`) |
 | `$F000-$F020` | **tablica skoków API** (stałe adresy, tabela niżej) |
-| `$F021-$F511` | start (`RESET`), polecenia monitora, wejście/wyjście, obsługa przerwań |
-| `$F512-$F781` | teksty (powitanie, komunikaty, pomoc) |
-| `$F782-$FB97` | deasembler (polecenie `U`) |
-| `$FB98-$FED3` | tablice deasemblera: kody rozkazów i mnemoniki |
-| `$FED4-$FEFF` | wolne (44 B, wypełnione `$FF`) |
+| `$F021-$F4B2` | start (`RESET`), polecenia monitora, wejście/wyjście, obsługa przerwań |
+| `$F4B3-$F5B6` | teksty (powitanie, komunikaty) |
+| `$F5B7-$F954` | deasembler (polecenie `U`) |
+| `$F955-$FC90` | tablice deasemblera: kody rozkazów i mnemoniki |
+| `$FC91-$FEFF` | wolne (623 B, wypełnione `$FF`) |
 | `$FF00-$FF7F` | niewidoczne – w tym miejscu są rejestry urządzeń |
 | `$FF80-$FFEF` | wolne |
 | `$FFF0-$FFFF` | wektory przerwań i RESET |

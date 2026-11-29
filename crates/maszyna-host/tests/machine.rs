@@ -821,3 +821,60 @@ fn monitor_station_number_survives_reset() {
     assert_eq!(m2.sys.nvram.station(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Program w pętli: odkłada $1234 na stos i w kółko sprawdza, czy tam jest
+/// (inaczej kończy emulator kodem 7), zwiększając licznik pod $3000.
+const LOOP_PROG: &str = "E 2000 8E 12 34 34 10 7C 30 00 AE E4 8C 12 34 27 F6 86 07 B7 FF 01\n";
+
+#[test]
+fn ctrl_b_breaks_and_c_continues() {
+    let mut ram = vec![0u8; 256 * 1024];
+    let input = format!("C\n{LOOP_PROG}G 2000\n");
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(&input), NullDisk, CLOCK);
+    assert_eq!(m.run(2_000_000), StopReason::Budget);
+    let count = |m: &mut Machine<ScriptTerminal, NullDisk>| m.sys.ram()[0x3000];
+    assert!(count(&mut m) > 0, "program działa");
+    // Ctrl+B
+    m.cpu.nmi();
+    m.run(1_000_000);
+    let out = m.sys.terminal.host.output_text();
+    assert!(out.starts_with("\r\nMASZYNA") && out.contains("> C\r\n?\r\n"), "C bez przerwania: {out}");
+    let stop = out.rsplit("STOP").next().unwrap().to_string();
+    assert!(out.contains("STOP CC="), "{out}");
+    let pc = u16::from_str_radix(&stop[stop.find("PC=").unwrap() + 3..][..4], 16).unwrap();
+    assert!((0x2005..0x200F).contains(&pc), "PC={pc:04X}: {stop}");
+    assert!(stop.contains(" X=1234"), "{stop}");
+    // praca w monitorze nie może zniszczyć stosu programu
+    let c0 = count(&mut m);
+    m.sys.terminal.host.input.extend(b"D 0700 100\nU F000 20\nM\nI\nX\nE 3000 00\nC\n");
+    m.run(5_000_000);
+    assert_eq!(m.sys.exit_code, None, "stos programu zniszczony");
+    let c1 = count(&mut m);
+    assert_ne!(c1, c0, "program wznowiony");
+    // ponowne przerwanie i wyjście z emulatora
+    m.cpu.nmi();
+    m.sys.terminal.host.input.extend(b"Q\n");
+    assert_eq!(m.run(5_000_000), StopReason::Exit(0));
+    assert_eq!(m.sys.terminal.host.output_text().matches("STOP CC=").count(), 2);
+}
+
+#[test]
+fn monitor_arrows_scroll_listing() {
+    let input = format!(
+        "{LOOP_PROG}U 2000 2\n\x1b[B\x1b[B\x1b[A\x1b[A\x1b[A\nD 3000 20\n\x1b[B\x1b[A\x1b[A\nE 2100 \x1b[A\n\x1b[A\nQ\n"
+    );
+    let (out, stop, _) = session(None, 256, &input, 20_000_000);
+    assert_eq!(stop, StopReason::Exit(0));
+    let addrs: Vec<&str> = out
+        .split(['\r', '\n'])
+        .filter_map(|l| l.get(..4).filter(|a| a.chars().all(|c| c.is_ascii_hexdigit())))
+        .collect();
+    assert_eq!(
+        addrs,
+        ["2000", "2003", "2005", "2008", "2005", "2003", "2000", "3000", "3010", "3020", "3010", "3000"],
+        "{out}"
+    );
+    assert!(out.contains("2005  7C 30 00          INC   $3000"), "{out}");
+    // strzałka w niepustej linii jest pomijana, a po innym poleceniu nic nie przewija
+    assert!(out.contains("> E 2100 \r\n> \r\n> Q"), "{out}");
+}

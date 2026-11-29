@@ -40,13 +40,14 @@ fizycznego RAM wskazaną w rejestrze MMU.
 | `$4000-$7FFF` | okno 1 → strona `MMU[1]` (po resecie 1) |
 | `$8000-$BFFF` | okno 2 → strona `MMU[2]` (po resecie 2) |
 | `$C000-$FFFF` | okno 3 → strona `MMU[3]` (po resecie 3) |
-| `$F000-$FFFF` | ROM 4 KB, gdy `SYSCTL.b0=1`; zapisy trafiają do RAM pod spodem |
+| `$E000-$FFFF` | ROM 8 KB, gdy `SYSCTL.b0=1`; zapisy trafiają do RAM pod spodem |
 | `$FF00-$FF7F` | rejestry I/O (zawsze, przesłaniają ROM i RAM) |
 
 Liczba stron = RAM / 16 KB: 256 KB = 16 stron, 512 KB = 32, 1 MB = 64.
 Numer strony jest brany modulo liczba stron.
 
-Po wyłączeniu ROM (`SYSCTL=0`) cały obszar `$F000-$FFFF` (poza I/O) jest RAM-em.
+Po wyłączeniu ROM (`SYSCTL=0`) cały obszar `$E000-$FFFF` (poza I/O) jest RAM-em.
+Krótszy ROM (opcja `--rom`, np. dawny 4 KB) jest umieszczany tak, by kończył się na `$FFFF`.
 Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 
 ### Rejestry I/O
@@ -178,8 +179,9 @@ Ustawia go platforma przez pole `System::keys`. Na PC robi to okno `--video`,
 gdy ma fokus; na Pico 2 może to robić klawiatura USB. Bez okna rejestr ma wartość 0,
 a programy (np. `sw/cegielki.asm`) mogą wtedy korzystać ze znaków z terminala.
 
-Przerwania: terminal, zegar i karta graficzna zgłaszają **IRQ** (linia poziomowa). FIRQ i NMI są
-dostępne w API rdzenia (`Cpu::set_firq`, `Cpu::nmi`) dla przyszłych urządzeń.
+Przerwania: terminal, zegar i karta graficzna zgłaszają **IRQ** (linia poziomowa). **NMI**
+zgłasza klawisz Ctrl+B (przerwanie programu, patrz niżej). FIRQ jest dostępne w API rdzenia
+(`Cpu::set_firq`) dla przyszłych urządzeń.
 
 ## Monitor w ROM
 
@@ -207,7 +209,40 @@ od danych: o tym decyduje adres podany przez użytkownika.
 
 Wektory w ROM wykonują `JMP [wektor_w_RAM]`, więc program podmienia obsługę przerwania,
 wpisując adres pod np. `$0106` (IRQ), jak w `sw/timer.asm`. Domyślnie SWI wypisuje rejestry
-i wraca do monitora, co służy jako punkt przerwania.
+i wraca do monitora, co służy jako punkt przerwania; NMI (Ctrl+B) zatrzymuje program.
+
+### Przerwanie programu (Ctrl+B) i kontynuacja (C)
+
+**Ctrl+B** (w terminalu lub w oknie; w oknie także klawisz Pause) wywołuje przerwanie NMI.
+Działa zawsze, nawet gdy program się zawiesił albo nie czyta klawiatury. Monitor wypisuje
+rejestry z miejsca przerwania i czeka na polecenia:
+
+```text
+STOP CC=D0 A=20 B=00 DP=00 X=1234 Y=2000 U=0000 PC=200A S=07FA
+> U 200A
+```
+
+Ramka z rejestrami zostaje na stosie programu, a monitor pracuje dalej na stosie **poniżej**
+niej, więc nie niszczy programowi stosu. Można oglądać i zmieniać pamięć (`D`, `U`, `E`, `M`),
+a **`C`** wznawia program dokładnie w miejscu przerwania, ze wszystkimi rejestrami. Na czas
+postoju monitor wycisza dźwięk i przywraca go przy `C`. Tak samo działa pułapka `SWI`
+(wtedy `C` wznawia program za rozkazem `SWI`). `C` bez wcześniejszego przerwania daje `?`.
+
+Ograniczenie: jeśli program przełączył okno 0 (strona z wektorami i stosem monitora)
+albo wyłączył ROM, NMI trafi w jego własne wektory i monitor się nie odezwie.
+
+### Przewijanie strzałkami
+
+Po poleceniu `D` lub `U` strzałki **w dół** i **w górę** na pustej linii przewijają wydruk
+o jedną linię (16 bajtów lub jeden rozkaz). Linia pojawia się w miejscu znaku zachęty,
+a zachęta przesuwa się pod nią. Terminal nie potrafi przewinąć ekranu wstecz, więc przy
+strzałce w górę kolejne linie są wypisywane pod spodem, „od tyłu”.
+
+Cofanie w `U` jest trudniejsze, bo rozkazy 6809 mają od 1 do 5 bajtów. Monitor pamięta
+16 ostatnio pokazanych rozkazów, więc wraca po nich dokładnie. Dalej zgaduje: deasembluje
+od 16, 15, … bajtów wcześniej i wybiera pierwszy start, którego rozkazy (bez nieznanych
+kodów) kończą się dokładnie na bieżącym. W kodzie trafia, w danych granice są umowne.
+
 
 ### API (tablica skoków)
 

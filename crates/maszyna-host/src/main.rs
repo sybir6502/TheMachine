@@ -22,7 +22,7 @@ UŻYCIE:
       --lib KATALOG                biblioteka dysków (domyślnie $MASZYNA_DYSKI lub ./dyski)
       --ram KB                     rozmiar RAM, wielokrotność 16 (domyślnie 512)
       --mhz N                      taktowanie, 0 = bez ograniczeń (domyślnie 2)
-      --rom PLIK                   własny ROM (do 4 KB, mapowany na koniec $FFFF)
+      --rom PLIK                   własny ROM (do 8 KB, mapowany na koniec $FFFF)
       --trace                      ślad wykonania na stderr
       --video                      okno z obrazem karty graficznej
       --scale N                    powiększenie okna (domyślnie 3)
@@ -48,7 +48,8 @@ UŻYCIE:
   maszyna disk label NAZWA TEKST   ustaw etykietę dysku
       (dla poleceń disk także --lib KATALOG)
 
-W trakcie pracy Ctrl+] kończy emulator. Polecenie H w monitorze wyświetla pomoc.";
+W trakcie pracy Ctrl+B przerywa program (monitor pokazuje, gdzie stanął; C wznawia),
+a Ctrl+] kończy emulator. Polecenie H w monitorze wyświetla pomoc.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -148,13 +149,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let rom_data: Vec<u8> = match o.get(&["--rom"])? {
         Some(p) => {
             let d = std::fs::read(p).map_err(|e| format!("{p}: {e}"))?;
-            if d.len() > 4096 {
-                return Err("ROM większy niż 4 KB".into());
+            if d.len() > 8192 {
+                return Err("ROM większy niż 8 KB".into());
             }
-            // wyrównanie do końca przestrzeni adresowej
-            let mut full = vec![0xFF; 4096 - d.len()];
-            full.extend_from_slice(&d);
-            full
+            d // Maszyna wyrównuje ROM do końca przestrzeni adresowej
         }
         None => MONITOR_ROM.to_vec(),
     };
@@ -175,9 +173,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     let term = ConsoleTerminal::new();
     let quit = term.quit.clone();
+    let brk = term.brk.clone();
     let mut window = if o.flag("--video") {
         let scale = o.get(&["--scale"])?.map(parse_num).transpose()?.unwrap_or(3) as usize;
-        Some(VideoWindow::open(scale, term.key_sender(), quit.clone())?)
+        Some(VideoWindow::open(scale, term.key_sender(), quit.clone(), brk.clone())?)
     } else {
         None
     };
@@ -263,6 +262,9 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let result = loop {
         if let Some(w) = window.as_mut() {
             m.sys.keys = w.keys();
+        }
+        if brk.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            m.cpu.nmi();
         }
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
         if let Err(e) = nv_file.sync(&mut m.sys.nvram) {

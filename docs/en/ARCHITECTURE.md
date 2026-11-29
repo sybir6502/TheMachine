@@ -42,13 +42,14 @@ page of physical RAM selected by an MMU register.
 | `$4000-$7FFF` | window 1 → page `MMU[1]` (1 after reset) |
 | `$8000-$BFFF` | window 2 → page `MMU[2]` (2 after reset) |
 | `$C000-$FFFF` | window 3 → page `MMU[3]` (3 after reset) |
-| `$F000-$FFFF` | 4 KB ROM when `SYSCTL.b0=1`; writes go to the RAM underneath |
+| `$E000-$FFFF` | 8 KB ROM when `SYSCTL.b0=1`; writes go to the RAM underneath |
 | `$FF00-$FF7F` | I/O registers (always; they hide ROM and RAM) |
 
 Number of pages = RAM / 16 KB: 256 KB = 16 pages, 512 KB = 32, 1 MB = 64.
 The page number is taken modulo the number of pages.
 
-With the ROM switched off (`SYSCTL=0`) the whole `$F000-$FFFF` area (except I/O) is RAM.
+With the ROM switched off (`SYSCTL=0`) the whole `$E000-$FFFF` area (except I/O) is RAM.
+A shorter ROM (the `--rom` option, e.g. an old 4 KB one) is placed so that it ends at `$FFFF`.
 The program must then provide its own interrupt vectors at `$FFF0-$FFFF`.
 
 ### I/O registers
@@ -181,7 +182,8 @@ on a Pico 2 a USB keyboard could. Without a window the register reads 0, and pro
 (e.g. `sw/cegielki.asm`) can fall back to terminal characters.
 
 Interrupts: the terminal, the timer and the video card raise **IRQ** (level-triggered).
-FIRQ and NMI are available in the core API (`Cpu::set_firq`, `Cpu::nmi`) for future devices.
+**NMI** is raised by the Ctrl+B key (breaking a program, see below). FIRQ is available in the
+core API (`Cpu::set_firq`) for future devices.
 
 ## ROM monitor
 
@@ -200,7 +202,7 @@ RAM layout of page 0 (window 0 should not be remapped, because the stack lives t
 Monitor commands (numbers in hex): `D [addr [count]]` memory dump, `U [addr [count]]`
 disassembler, `E addr bb …` enter bytes, `F addr count bb` fill, `G addr` run (JSR),
 `M [window page]` MMU, `L lba addr` / `W lba addr` read / write a sector, `B` boot from
-disk, `I` information, `N [no [net]]` station number (decimal 1-254, 0 = network off) and
+disk, `I` information, `C` continue after Ctrl+B or SWI, `N [no [net]]` station number (decimal 1-254, 0 = network off) and
 network name, `Q` quit the emulator, `H` or `?` help. The network is described in
 [NETWORK.md](NETWORK.md).
 
@@ -215,6 +217,41 @@ choosing the start address.
 The ROM vectors execute `JMP [ram_vector]`, so a program replaces an interrupt handler
 by writing its address to e.g. `$0106` (IRQ), as `sw/timer.asm` does. By default SWI
 prints the registers and returns to the monitor, which works as a breakpoint.
+
+
+### Breaking a program (Ctrl+B) and continuing (C)
+
+**Ctrl+B** (in the terminal or the window; in the window also the Pause key) raises an NMI.
+It always works, even when the program hangs or does not read the keyboard. The monitor
+prints the registers at the point of interruption and waits for commands:
+
+```text
+STOP CC=D0 A=20 B=00 DP=00 X=1234 Y=2000 U=0000 PC=200A S=07FA
+> U 200A
+```
+
+The register frame stays on the program's stack, and the monitor keeps working on the stack
+**below** it, so it does not destroy the program's stack. You can inspect and change memory
+(`D`, `U`, `E`, `M`), and **`C`** resumes the program exactly where it stopped, with all its
+registers. While stopped, the monitor silences the sound and restores it on `C`. The `SWI`
+trap works the same way (`C` then continues after the `SWI` instruction). `C` without an
+earlier break prints `?`.
+
+Limitation: if the program has switched window 0 (the page with the vectors and the monitor
+stack) or turned the ROM off, the NMI goes to its own vectors and the monitor does not appear.
+
+### Scrolling with the arrow keys
+
+After a `D` or `U` command the **down** and **up** arrows on an empty line scroll the listing
+by one line (16 bytes or one instruction). The line replaces the prompt and the prompt moves
+below it. A terminal cannot scroll back, so with the up arrow the earlier lines are printed
+below, "in reverse".
+
+Going back in `U` is harder, because 6809 instructions are 1 to 5 bytes long. The monitor
+remembers the last 16 instructions shown, so it goes back over them exactly. Beyond that it
+guesses: it disassembles from 16, 15, … bytes earlier and takes the first start whose
+instructions (with no unknown opcodes) end exactly at the current one. In code it is right;
+in data the boundaries are arbitrary.
 
 ### API (jump table)
 
