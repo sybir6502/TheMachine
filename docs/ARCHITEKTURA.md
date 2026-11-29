@@ -24,6 +24,9 @@ Platforma odpowiada za tempo: host zasypia między porcjami po 10 ms, by utrzyma
 
 ## Mapa pamięci
 
+Pełny opis z rejestrami wszystkich urządzeń i podziałem pamięci przez monitor,
+BASIC i programy jest w [MAPA_PAMIECI.md](MAPA_PAMIECI.md). Poniżej skrót.
+
 Przestrzeń CPU (64 KB) to 4 okna po 16 KB. Każde okno pokazuje dowolną stronę
 fizycznego RAM wskazaną w rejestrze MMU.
 

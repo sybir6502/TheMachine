@@ -186,7 +186,8 @@ crates/maszyna-asm    assembler 6809 (biblioteka)
 crates/maszyna-host   program `maszyna` dla Linuksa: terminal, dysk w pliku, CLI
 rom/monitor.asm       źródło ROM (asemblowane automatycznie przy `cargo build`)
 sw/                   programy przykładowe
-docs/ARCHITEKTURA.md  mapa pamięci, rejestry urządzeń, API ROM, przenoszenie na MCU
+docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
+docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
 ```
 
