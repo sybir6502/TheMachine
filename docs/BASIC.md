@@ -1,5 +1,7 @@
 # MASZYNA BASIC
 
+*English version: [en/BASIC.md](en/BASIC.md)*
+
 Interpreter BASIC-a dla Maszyny 6809, napisany w assemblerze (`sw/basic.asm`, ok. 5 KB kodu).
 Liczby są całkowite, 16-bitowe ze znakiem (od -32768 do 32767). Są też zmienne tekstowe,
 tablice i polecenia do zarządzania dyskami.

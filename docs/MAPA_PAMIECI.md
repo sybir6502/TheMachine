@@ -1,5 +1,7 @@
 # Mapa pamięci Maszyny 6809
 
+*English version: [en/MEMORY_MAP.md](en/MEMORY_MAP.md)*
+
 Ten dokument opisuje, gdzie w Maszynie leży pamięć RAM, ROM i rejestry urządzeń,
 oraz jak z tej przestrzeni korzystają monitor, BASIC i programy przykładowe.
 Wszystkie adresy są szesnastkowe.

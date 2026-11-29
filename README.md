@@ -2,6 +2,237 @@
 
 *Virtual computer with ISA of Motorola 6809.*
 
+**[English](#english)** | **[Polski](#polski)**
+
+## English
+
+A prototype of a virtual 8-bit computer with a **Motorola 6809**-compatible CPU,
+written in Rust. The core is `no_std` (no allocation), so the same code runs on a PC
+(Ubuntu) and on microcontrollers (RP2040/RP2350, ESP32 …). The machine is called
+*Maszyna* ("the Machine" in Polish); its own messages (monitor, BASIC) are in Polish.
+
+* **6809 CPU**: the complete documented instruction set (pages 0/2/3), all addressing
+  modes, NMI/FIRQ/IRQ interrupts, SWI1-3, CWAI, SYNC, cycle counting
+* **Banked memory**: MMU with 4 windows of 16 KB, from 64 KB to 4 MB of RAM (512 KB by default)
+* **ASCII character terminal**: ACIA-style port with an optional receive interrupt
+* **Disks**: 4 drives, images with 512-byte sectors, PIO or DMA transfer; a disk library
+  (create, mount, delete, labels, list) available from the host and from inside the machine
+* **50 Hz timer** raising IRQ interrupts
+* **Video card**: 40×25 text in 16 colours, 320×200 graphics in 4 colours and 160×200
+  in 16 colours; the image lives in a RAM page and is shown in a separate window on the PC (`--video`)
+* **Sound** compatible with the AY-3-8912: 3 channels, noise, envelope; on the PC through
+  the system audio player (`--sound`) or into a WAV file (`--wav`)
+* **ROM monitor** (4 KB): memory dump and editing, 6809 disassembler, MMU, sector read and
+  write, booting from disk, SWI trap with register display, an API jump table for programs
+* **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
+* **MASZYNA BASIC**: a BASIC interpreter with string variables, arrays (`DIM`),
+  graphics (`SCREEN`, `PLOT`, `LINE`…), sound (`SOUND`, `ENVELOPE`), program saving
+  and disk management (see [docs/en/BASIC.md](docs/en/BASIC.md))
+
+| text mode | 320×200, 4 colours | 160×200, 16 colours |
+|---|---|---|
+| ![mode 1](docs/img/tryb1.png) | ![mode 2](docs/img/tryb2.png) | ![mode 3](docs/img/tryb3.png) |
+
+### BASIC
+
+```bash
+./target/release/maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
+```
+```bash
+./target/release/maszyna run --disk basic --video
+```
+
+The `--video` option opens a window with the video card's image; without it the machine
+runs in the terminal only. Type `B` in the monitor (`bajtow wolnych` = bytes free,
+`znaki` = characters, `pusty` = empty):
+
+```text
+MASZYNA BASIC v0.2
+17504 bajtow wolnych
+OK
+10 DIM N$(2): N$(1)="Ala": N$(2)="Ola"
+20 FOR I=1 TO 2: PRINT I;". ";N$(I);" (";LEN(N$(I));" znaki)": NEXT I
+RUN
+1. Ala (3 znaki)
+2. Ola (3 znaki)
+OK
+MKDISK "games", 512, "My games"
+OK
+MOUNT "games", 1
+OK
+DRIVES
+0: BASIC          1024 KB        MASZYNA BASIC
+1: GAMES          512 KB         My games
+2: (pusty)
+3: (pusty)
+OK
+```
+
+### The CEGIELKI game
+
+A game written in 6809 assembler (*cegiełki* = "little bricks"): bounce the ball with the
+paddle to break all the bricks. There are 4 level layouts, 3 lives, points depending on the
+brick row, and a high score.
+
+```bash
+./target/release/maszyna disk create cegielki --boot sw/cegielki.asm --label "Gra CEGIELKI"
+```
+```bash
+./target/release/maszyna run --disk cegielki --video --sound
+```
+
+Type `B` in the terminal, then click the window. Controls: arrows ← → (or A, D),
+space launches the ball, Q quits. The game has sound effects: bounces, broken bricks
+(higher row – higher pitch), losing the ball, a new level.
+
+![CEGIELKI](docs/img/cegielki.png)
+
+### Demo
+
+A showcase of the machine in 6809 assembler (`sw/demo.asm`): a starfield in three layers,
+bars waving along a sine curve, a rainbow scrolling text and volume meters, plus music:
+"Nocny lot" ("Night Flight"), an original piece in the style of 1980s electronic music
+(chord arpeggios, a melody with swell and vibrato, a pulsing bass), played from the 50 Hz
+timer interrupt. The border flashes at the start of every bar. Everything fits into
+40 000 cycles per frame, so it runs smoothly at 50 frames per second.
+
+```bash
+./target/release/maszyna disk create demo --boot sw/demo.asm --label "DEMO 6809"
+```
+```bash
+./target/release/maszyna run --disk demo --video --sound
+```
+
+Type `B` in the terminal; `Q` ends the demo.
+
+![Demo](docs/img/demo.png)
+
+### Quick start (Ubuntu)
+
+```bash
+curl --proto '=https' -sSf https://sh.rustup.rs | sh     # if Rust is missing (>= 1.87 required)
+cargo build --release
+```
+
+```bash
+./target/release/maszyna mkdisk disk.img --boot sw/banktest.asm
+```
+
+```bash
+./target/release/maszyna run --disk disk.img
+```
+
+Example session (`Dysk` = disk, `sektorow` = sectors, `Test bankow pamieci` = memory bank
+test, `sprawne` = working):
+
+```text
+MASZYNA 6809  monitor v0.1
+RAM: 512 KB
+Dysk: $000800 sektorow
+> B
+Start od $1000
+Test bankow pamieci (okno $8000):
+...............................
+OK, sprawne: 512 KB RAM
+> D F000 20
+F000: 7E F0 61 7E F2 E3 7E F2 D4 7E F2 FE 7E F3 19 7E  ~.a~..~..~..~..~
+> Q
+```
+
+`Ctrl+]` stops the emulator at any time. The `H` command shows the monitor help.
+
+The disassembler (`U address [count]`) shows instructions from the given address;
+`U` without an address continues where the previous listing ended:
+
+```text
+> U 1618 4
+1618  34 16             PSHS  A,B,X
+161A  34 02             PSHS  A
+161C  86 50             LDA   #$50
+161E  3D                MUL
+```
+
+#### `maszyna` commands
+
+| command | description |
+|---|---|
+| `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | run the machine; `--mhz 0` = full speed |
+| `maszyna run --video [--scale N]` | as above, with an image window (you can type in it too); `--png FILE` saves the last frame |
+| `maszyna run --sound [--wav FILE]` | with sound (needs `pacat`, `pw-cat` or `aplay`); `--wav` records the sound to a file |
+| `maszyna asm file.asm [-o file.bin] [-l listing.txt]` | assemble a program |
+| `maszyna mkdisk disk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | create a (bootable) disk image anywhere |
+| `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
+| `maszyna disk create NAME [--size KB] [--label T] [--boot prog.asm]` | create a disk in the library |
+| `maszyna disk delete NAME` / `maszyna disk label NAME TEXT` | delete a disk / change its label |
+
+`run --disk` takes a library name or a path to an image; `--mount N=NAME` mounts a disk
+in drive N (1-3).
+
+Input can also be piped, e.g. `printf 'B\nQ\n' | maszyna run --disk disk.img --mhz 0`.
+
+#### Sample programs (`sw/`)
+
+| file | what it shows |
+|---|---|
+| `basic.asm` | the MASZYNA BASIC interpreter |
+| `zgadnij.bas` | "guess the number" game in BASIC |
+| `grafika.bas` | graphics modes demonstration |
+| `gama.bas` | C major scale on the sound generator |
+| `demo.asm` | demo: stars, bars, scrolling text and the "Nocny lot" music in an interrupt (assembler) |
+| `cegielki.asm` | CEGIELKI game: paddle, ball and bricks (assembler, 160×200 mode) |
+| `hello.asm` | calling the monitor API |
+| `litera.asm` | the smallest program: prints "A" |
+| `banktest.asm` | bank switching: writes and verifies every 16 KB page |
+| `timer.asm` | 50 Hz timer IRQ interrupts, the `SYNC` instruction |
+| `rom.inc` | monitor API and I/O register addresses for inclusion (`INCLUDE`) |
+
+### Structure
+
+```text
+crates/maszyna-core   no_std: CPU, MMU/bus, devices, Machine
+crates/maszyna-asm    6809 assembler (library)
+crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed disks, CLI
+rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
+sw/                   sample programs
+docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
+docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
+docs/en/BASIC.md      the MASZYNA BASIC language
+```
+
+(The Polish originals of these documents are in `docs/`.)
+
+### Tests
+
+```bash
+cargo test
+```
+
+42 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
+booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
+strings, disks, command history, graphics, sound; disk library, video modes, sound generator
+(frequency, envelope, noise), the game with an automatic player, the monitor disassembler
+(every 6809 opcode and every indexed postbyte assembled back), the demo (50 frames per
+second, music, cleanup on exit).
+
+Checking that the core builds for a microcontroller (Cortex-M0+, as in the RP2040):
+
+```bash
+rustup target add thumbv6m-none-eabi
+```
+
+```bash
+cargo build -p maszyna-core --target thumbv6m-none-eabi
+```
+
+### License
+
+MIT – see [LICENSE](LICENSE).
+
+---
+
+## Polski
+
 Prototyp wirtualnego komputera 8-bitowego z procesorem zgodnym z **Motorola 6809**,
 napisany w Ruście. Rdzeń jest `no_std` (bez alokacji), więc ten sam kod działa
 na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
@@ -29,7 +260,7 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 |---|---|---|
 | ![tryb 1](docs/img/tryb1.png) | ![tryb 2](docs/img/tryb2.png) | ![tryb 3](docs/img/tryb3.png) |
 
-## BASIC
+### BASIC
 
 ```bash
 ./target/release/maszyna disk create basic --boot sw/basic.asm --label "MASZYNA BASIC"
@@ -63,7 +294,7 @@ DRIVES
 OK
 ```
 
-## Gra CEGIEŁKI
+### Gra CEGIEŁKI
 
 Gra napisana w asemblerze 6809: paletką odbija się piłkę, żeby rozbić wszystkie cegły.
 Są 4 wzory poziomów, 3 życia, punkty zależne od rzędu cegły i rekord.
@@ -81,7 +312,7 @@ spacja wyrzuca piłkę, Q kończy grę. Gra ma efekty dźwiękowe: odbicia, rozb
 
 ![CEGIEŁKI](docs/img/cegielki.png)
 
-## Demo
+### Demo
 
 Pokaz możliwości Maszyny w asemblerze 6809 (`sw/demo.asm`): gwiazdy w trzech warstwach,
 paski falujące po sinusoidzie, tęczowy przewijany napis i wskaźniki głośności, a do tego
@@ -101,7 +332,7 @@ W terminalu wpisz `B`; `Q` kończy demo.
 
 ![Demo](docs/img/demo.png)
 
-## Szybki start (Ubuntu)
+### Szybki start (Ubuntu)
 
 ```bash
 curl --proto '=https' -sSf https://sh.rustup.rs | sh     # jeśli brak Rusta (wymagany >= 1.87)
@@ -144,7 +375,7 @@ Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu
 161E  3D                MUL
 ```
 
-### Polecenia `maszyna`
+#### Polecenia `maszyna`
 
 | polecenie | opis |
 |---|---|
@@ -162,7 +393,7 @@ dysk do napędu N (1-3).
 
 Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk dysk.img --mhz 0`.
 
-### Programy przykładowe (`sw/`)
+#### Programy przykładowe (`sw/`)
 
 | plik | co pokazuje |
 |---|---|
@@ -178,7 +409,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `timer.asm` | przerwania IRQ zegara 50 Hz, rozkaz `SYNC` |
 | `rom.inc` | adresy API monitora i rejestrów I/O do dołączania (`INCLUDE`) |
 
-## Struktura
+### Struktura
 
 ```text
 crates/maszyna-core   no_std: CPU, MMU/magistrala, urządzenia, Machine
@@ -189,9 +420,10 @@ sw/                   programy przykładowe
 docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
+docs/en/              angielskie wersje dokumentów
 ```
 
-## Testy
+### Testy
 
 ```bash
 cargo test
@@ -215,6 +447,6 @@ rustup target add thumbv6m-none-eabi
 cargo build -p maszyna-core --target thumbv6m-none-eabi
 ```
 
-## Licencja
+### Licencja
 
 MIT – patrz [LICENSE](LICENSE).

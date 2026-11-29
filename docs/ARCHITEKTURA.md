@@ -1,5 +1,7 @@
 # Architektura Maszyny 6809
 
+*English version: [en/ARCHITECTURE.md](en/ARCHITECTURE.md)*
+
 ## Warstwy
 
 ```text
