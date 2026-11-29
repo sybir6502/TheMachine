@@ -16,7 +16,7 @@
 //! ## Rejestry wejścia/wyjścia
 //!
 //! ```text
-//! $FF00 SYSCTL  R/W  b0 = ROM włączony
+//! $FF00 SYSCTL  R/W  b0 = ROM włączony, b1 = karta NES widoczna ($FE00-$FEFF, $FF80-$FFBF)
 //! $FF01 EXIT    W    zatrzymanie emulatora z kodem wyjścia (dla hosta/testów)
 //! $FF02 ID      R    'M' (identyfikator Maszyny)
 //! $FF03 PAGES   R    liczba stron RAM (16 KB każda; 0 = 256 stron)
@@ -29,6 +29,8 @@
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
 //! $FF52-$FF53        pamięć ustawień (numer stacji, nazwa sieci; patrz devices::nvram)
 //! $FF70-$FF7C        kontroler sieci (patrz devices::net)
+//! $FE00-$FEFF        karta NES: port czasu (gdy SYSCTL b1 = 1; patrz devices::nes)
+//! $FF80-$FFBF        karta NES: rejestry PPU, APU, padów (gdy SYSCTL b1 = 1)
 //! ```
 
 use crate::bus::Bus;
@@ -69,6 +71,9 @@ pub struct System<'a, T: Terminal, D: Storage> {
     /// Pamięć ustawień – jej zawartość nie zmienia się przy resecie.
     pub nvram: Nvram,
     pub net: NetController<'a>,
+    /// Karta NES (grafika, dźwięk i pady NES; patrz [`crate::devices::nes`]).
+    #[cfg(feature = "nes")]
+    pub nes: crate::devices::nes::NesCard,
     /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
     /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
     pub keys: u8,
@@ -83,6 +88,12 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         let slot = (addr >> 14) as usize;
         let page = self.mmu[slot] as usize % self.pages;
         page * PAGE_SIZE + (addr as usize & (PAGE_SIZE - 1))
+    }
+
+    /// Bajt RAM pod adresem procesora z pominięciem ROM i urządzeń (np. dla DMA).
+    #[inline]
+    pub fn peek_ram(&self, addr: u16) -> u8 {
+        self.ram[self.phys(addr)]
     }
 
     /// Bezpośredni dostęp do fizycznego RAM (debugowanie, ładowanie programów).
@@ -116,6 +127,8 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.sound.reset();
         self.nvram.reset();
         self.net.reset();
+        #[cfg(feature = "nes")]
+        self.nes.reset();
     }
 
     pub fn irq(&self) -> bool {
@@ -134,10 +147,54 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         }
     }
 
+    fn nes_enabled(&self) -> bool {
+        #[cfg(feature = "nes")]
+        return self.nes.enabled;
+        #[cfg(not(feature = "nes"))]
+        return false;
+    }
+
+    /// Bajt pamięci procesora NES widziany przez kartę (DMC, DMA) – według stron
+    /// fizycznych ustawionych w karcie ($FF90-$FF92).
+    #[cfg(feature = "nes")]
+    fn nes_mem(ram: &[u8], nes_pages: [u8; 3], addr: u16) -> u8 {
+        match crate::devices::nes::NesCard::phys(nes_pages, addr) {
+            Some(p) if p < ram.len() => ram[p],
+            _ => (addr >> 8) as u8,
+        }
+    }
+
+    #[cfg(feature = "nes")]
+    fn nes_read(&mut self, addr: u16) -> u8 {
+        let (ram, np) = (&*self.ram, self.nes.mem_pages);
+        self.nes.read(addr, &|a: u16| Self::nes_mem(ram, np, a))
+    }
+
+    #[cfg(feature = "nes")]
+    fn nes_write(&mut self, addr: u16, val: u8) {
+        use crate::devices::nes::CardAction;
+        let np = self.nes.mem_pages;
+        let ram = &*self.ram;
+        match self.nes.write(addr, val, &|a: u16| Self::nes_mem(ram, np, a)) {
+            CardAction::None => {}
+            CardAction::OamDma(page) => {
+                let mut data = [0u8; 256];
+                for (i, b) in data.iter_mut().enumerate() {
+                    *b = Self::nes_mem(self.ram, np, (page as u16) << 8 | i as u16);
+                }
+                self.nes.oam_dma(&data);
+            }
+            CardAction::ChrLoad(p) => {
+                let base = (p as usize % self.pages) * PAGE_SIZE;
+                self.nes.ppu.chr.copy_from_slice(&self.ram[base..base + 0x2000]);
+            }
+        }
+    }
+
     fn io_read(&mut self, addr: u16) -> u8 {
         let off = (addr & 0x7F) as u8;
         match off {
-            0x00 => self.rom_enabled as u8,
+            0x00 => self.rom_enabled as u8 | (self.nes_enabled() as u8) << 1,
             0x02 => MACHINE_ID,
             0x03 => self.pages as u8,
             0x08..=0x0B => self.mmu[(off - 8) as usize],
@@ -156,7 +213,13 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
     fn io_write(&mut self, addr: u16, val: u8) {
         let off = (addr & 0x7F) as u8;
         match off {
-            0x00 => self.rom_enabled = val & 1 != 0,
+            0x00 => {
+                self.rom_enabled = val & 1 != 0;
+                #[cfg(feature = "nes")]
+                {
+                    self.nes.enabled = val & 2 != 0;
+                }
+            }
             0x01 => self.exit_code = Some(val),
             0x08..=0x0B => self.mmu[(off - 8) as usize] = val,
             0x10..=0x1F => self.terminal.write(off - 0x10, val),
@@ -245,6 +308,10 @@ impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
         if (IO_BASE..=IO_END).contains(&addr) {
             return self.io_read(addr);
         }
+        #[cfg(feature = "nes")]
+        if self.nes.decodes(addr) {
+            return self.nes_read(addr);
+        }
         if self.rom_enabled && addr as u32 >= self.rom_base {
             return self.rom[(addr as u32 - self.rom_base) as usize];
         }
@@ -255,6 +322,11 @@ impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
     fn write(&mut self, addr: u16, val: u8) {
         if (IO_BASE..=IO_END).contains(&addr) {
             self.io_write(addr, val);
+            return;
+        }
+        #[cfg(feature = "nes")]
+        if self.nes.decodes(addr) {
+            self.nes_write(addr, val);
             return;
         }
         let p = self.phys(addr);
@@ -303,6 +375,8 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 sound: Psg::new(clock_hz),
                 nvram: Nvram::new(),
                 net: NetController::new(),
+                #[cfg(feature = "nes")]
+                nes: crate::devices::nes::NesCard::new(),
                 keys: 0,
                 exit_code: None,
                 poll_acc: 0,

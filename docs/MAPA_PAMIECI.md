@@ -66,6 +66,7 @@ Zasady, których trzymają się monitor i programy przykładowe:
 | `$E000-$FEFF` | ROM monitora (8 KB), gdy `SYSCTL` b0 = 1 (po resecie); inaczej RAM okna 3 |
 | `$FF00-$FF7F` | **rejestry urządzeń** – zawsze, przesłaniają ROM i RAM |
 | `$FF80-$FFFF` | ROM (w tym wektory przerwań `$FFF0-$FFFF`), gdy ROM jest włączony |
+| `$FE00-$FEFF`, `$FF80-$FFBF` | **karta NES**, gdy `SYSCTL` b1 = 1 (przesłania ROM i RAM; patrz [NES.md](NES.md)) |
 
 Zapisy pod adresy ROM-u trafiają do RAM-u leżącego pod spodem. Po wyłączeniu ROM-u
 (`SYSCTL` = 0) cały obszar `$E000-$FFFF` poza I/O jest RAM-em i program musi sam
@@ -152,7 +153,7 @@ Nieużywane adresy z tego obszaru zwracają przy odczycie `$FF`, a zapis do nich
 
 | adres | R/W | nazwa | znaczenie |
 |---|---|---|---|
-| `$FF00` | R/W | SYSCTL | b0 = ROM włączony |
+| `$FF00` | R/W | SYSCTL | b0 = ROM włączony, b1 = karta NES widoczna (`$FE00-$FEFF`, `$FF80-$FFBF`) |
 | `$FF01` | W | EXIT | zatrzymanie emulatora z kodem wyjścia = zapisana wartość |
 | `$FF02` | R | ID | `'M'` – identyfikator Maszyny |
 | `$FF03` | R | PAGES | liczba stron RAM po 16 KB (0 = 256) |
@@ -232,6 +233,9 @@ $FF10-$FF12  terminal    $FF50        klawisze
 $FF13-$FF1F  wolne       $FF51        wolne
 $FF20-$FF2B  dysk        $FF52-$FF53  pamięć ustawień
 $FF2C-$FF2F  wolne       $FF54-$FF5F  wolne
+
+przy SYSCTL b1 = 1: $FE00-$FEFF port czasu karty NES, $FF80-$FFBF rejestry karty NES
+(PPU, sterowanie, APU i pady) – szczegóły w NES.md
 ```
 
 ## 7. Pamięć obrazu (strona 4)

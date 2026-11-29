@@ -28,6 +28,11 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
 * **Network of Machines** inspired by the BBC Micro's Econet: station numbers kept in a
   non-volatile settings memory, packets over UDP on the home network, BASIC commands and
   a chat program ([docs/en/NETWORK.md](docs/en/NETWORK.md))
+* **NES games translated to 6809**: `maszyna nes translate` turns the binary of an NES game
+  (mapper 0) into a Machine boot disk with native 6809 code; an optional NES card (2C02-style
+  picture chip, 2A03-style sound, pads) provides the hardware; `maszyna nes compare` and
+  `maszyna nes side` prove frame by frame that the result is identical to an NES
+  ([docs/en/NES.md](docs/en/NES.md))
 * **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
 * **MASZYNA BASIC**: a BASIC interpreter with string variables, arrays (`DIM`),
   graphics (`SCREEN`, `PLOT`, `LINE`…), sound (`SOUND`, `ENVELOPE`), program saving
@@ -139,6 +144,31 @@ sheet, **X** quit. A formula error shows as `#BLAD` (error).
 
 ![ARKUSZ 6809](docs/img/arkusz.png)
 
+### NES games
+
+`maszyna nes translate` translates an NES game binary (iNES file, mapper 0) into 6809 code
+for the Machine – binary to binary, without the game's source. The test games have free
+licences (Thwaite and Concentration Room – GPL-3.0, robotfindskitten and openNES Snake –
+zlib); `tools/pobierz-gry-nes.sh` downloads them.
+
+```bash
+./tools/pobierz-gry-nes.sh
+./target/release/maszyna nes translate gry-nes/thwaite.nes --name thwaite
+./target/release/maszyna run --disk thwaite --video --sound
+```
+
+Type `B`; pad: arrows, X = A, Z = B, Enter = Start, Shift/Tab = Select. Comparison with an
+NES (every frame, the full 6502 state at every NMI, every register access):
+
+```bash
+./target/release/maszyna nes compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00
+./target/release/maszyna nes side gry-nes/thwaite.nes
+```
+
+![NES and the Machine side by side](docs/img/nes_side.png)
+
+Details, results and limitations: [docs/en/NES.md](docs/en/NES.md).
+
 ### Network and chat
 
 Machines on one home network (or several on one computer) talk to each other like BBC
@@ -213,6 +243,9 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `maszyna run --station N --net NAME [--nvram FILE]` | save the station number and network name in the settings memory (kept after restart); `--net-port`, `--net-bcast` set the UDP port and broadcast address |
 | `maszyna asm file.asm [-o file.bin] [-l listing.txt]` | assemble a program |
 | `maszyna mkdisk disk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | create a (bootable) disk image anywhere |
+| `maszyna nes translate GAME.nes [-o FILE.img \| --name NAME] [--listing FILE.asm] [--trace N]` | translate an NES game (mapper 0) to a 6809 boot disk |
+| `maszyna nes compare GAME.nes [--frames N] [--input SCRIPT\|@FILE] [--png DIR]` | run the reference NES and the translated game, compare frames, NMI states, register accesses |
+| `maszyna nes side GAME.nes [--scale N] [--frames N] [--png FILE]` | window: NES and the Machine side by side, same pad |
 | `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
 | `maszyna disk create NAME [--size KB] [--label T] [--boot prog.asm]` | create a disk in the library |
 | `maszyna disk delete NAME` / `maszyna disk label NAME TEXT` | delete a disk / change its label |
@@ -246,12 +279,15 @@ Input can also be piped, e.g. `printf 'B\nQ\n' | maszyna run --disk disk.img --m
 crates/maszyna-core   no_std: CPU, MMU/bus, devices, Machine
 crates/maszyna-asm    6809 assembler (library)
 crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed disks, CLI
+crates/maszyna-nes    NES: 6502 → 6809 translator, reference NES emulator, comparisons
+tools/                NES game download script, cross-check against TetaNES
 rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
 sw/                   sample programs
 docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
 docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
 docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
 docs/en/BASIC.md      the MASZYNA BASIC language
+docs/en/NES.md        NES games: the translator, the NES card, verification
 ```
 
 (The Polish originals of these documents are in `docs/`.)
@@ -272,6 +308,11 @@ second, music, cleanup on exit), the spreadsheet (formulas, functions, copying w
 reference shifting, saving and loading), the settings memory, the network (several Machines
 over real UDP, duplicate station numbers, the BASIC chat), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
+
+NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
+windows, idle loops, pads, OAM DMA), random 6502 programs translated to 6809 and compared
+with the reference emulator (`MASZYNA_NES_RANDOM=N` for more), real games from `gry-nes/`
+(if downloaded) and nestest (`MASZYNA_NES_TESTS=dir`).
 
 Checking that the core builds for a microcontroller (Cortex-M0+, as in the RP2040):
 
@@ -312,6 +353,10 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 * **Sieć Maszyn** wzorowana na Econecie z BBC Micro: numery stacji w nieulotnej pamięci
   ustawień, pakiety UDP w sieci domowej, polecenia BASIC-a i program do czatu
   ([docs/SIEC.md](docs/SIEC.md))
+* **Gry NES przetłumaczone na 6809**: `maszyna nes translate` zamienia kod binarny gry NES
+  (mapper 0) na dysk startowy Maszyny z kodem 6809; opcjonalna karta NES (układ obrazu jak
+  2C02, dźwięku jak 2A03, pady) zastępuje sprzęt; `maszyna nes compare` i `maszyna nes side`
+  sprawdzają klatka po klatce, że wynik jest identyczny jak na NES-ie ([docs/NES.md](docs/NES.md))
 * **Assembler 6809** (`maszyna asm`), którym budowany jest ROM i programy
 * **MASZYNA BASIC**: interpreter BASIC-a ze zmiennymi tekstowymi, tablicami (`DIM`),
   grafiką (`SCREEN`, `PLOT`, `LINE`…), dźwiękiem (`SOUND`, `ENVELOPE`), zapisem programów
@@ -422,6 +467,31 @@ komórki, **N** nowy arkusz, **X** koniec. Błąd w formule pokazuje się jako `
 
 ![ARKUSZ 6809](docs/img/arkusz.png)
 
+### Gry NES
+
+`maszyna nes translate` tłumaczy kod binarny gry NES (plik iNES, mapper 0) na kod 6809
+Maszyny – z binarnego na binarny, bez źródeł gry. Gry testowe mają wolne licencje
+(Thwaite i Concentration Room – GPL-3.0, robotfindskitten i openNES Snake – zlib);
+pobiera je `tools/pobierz-gry-nes.sh`.
+
+```bash
+./tools/pobierz-gry-nes.sh
+./target/release/maszyna nes translate gry-nes/thwaite.nes --name thwaite
+./target/release/maszyna run --disk thwaite --video --sound
+```
+
+Wpisz `B`; pad: strzałki, X = A, Z = B, Enter = Start, Shift/Tab = Select. Porównanie
+z NES-em (każda klatka, cały stan 6502 przy każdym NMI, każdy dostęp do rejestrów):
+
+```bash
+./target/release/maszyna nes compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00
+./target/release/maszyna nes side gry-nes/thwaite.nes
+```
+
+![NES i Maszyna obok siebie](docs/img/nes_side.png)
+
+Szczegóły, wyniki i ograniczenia: [docs/NES.md](docs/NES.md).
+
 ### Sieć i czat
 
 Maszyny w jednej sieci domowej (albo kilka na jednym komputerze) rozmawiają ze sobą jak
@@ -495,6 +565,9 @@ Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu
 | `maszyna run --station N --net NAZWA [--nvram PLIK]` | zapisz numer stacji i nazwę sieci w pamięci ustawień (pamiętane po restarcie); `--net-port`, `--net-bcast` – port UDP i adres rozgłoszeń |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
+| `maszyna nes translate GRA.nes [-o PLIK.img \| --name NAZWA] [--listing PLIK.asm] [--trace N]` | przetłumacz grę NES (mapper 0) na dysk startowy 6809 |
+| `maszyna nes compare GRA.nes [--frames N] [--input SKRYPT\|@PLIK] [--png KATALOG]` | uruchom wzorcowy NES i przetłumaczoną grę, porównaj klatki, stan przy NMI, dostępy do rejestrów |
+| `maszyna nes side GRA.nes [--scale N] [--frames N] [--png PLIK]` | okno: NES i Maszyna obok siebie, ten sam pad |
 | `maszyna disk list` | lista dysków w bibliotece (`./dyski` lub `$MASZYNA_DYSKI`) |
 | `maszyna disk create NAZWA [--size KB] [--label T] [--boot prog.asm]` | utwórz dysk w bibliotece |
 | `maszyna disk delete NAZWA` / `maszyna disk label NAZWA TEKST` | usuń dysk / zmień etykietę |
@@ -528,12 +601,15 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 crates/maszyna-core   no_std: CPU, MMU/magistrala, urządzenia, Machine
 crates/maszyna-asm    assembler 6809 (biblioteka)
 crates/maszyna-host   program `maszyna` dla Linuksa: terminal, dysk w pliku, CLI
+crates/maszyna-nes    NES: tłumacz 6502 → 6809, wzorcowy emulator NES, porównania
+tools/                pobieranie gier NES, porównanie z TetaNES
 rom/monitor.asm       źródło ROM (asemblowane automatycznie przy `cargo build`)
 sw/                   programy przykładowe
 docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
 docs/SIEC.md          sieć Maszyn (wzorowana na Econecie): projekt i stan prac
+docs/NES.md           gry NES: tłumacz, karta NES, sprawdzanie zgodności
 docs/en/              angielskie wersje dokumentów
 ```
 
@@ -553,6 +629,11 @@ dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deas
 z przesuwaniem odwołań, zapis i wczytanie), pamięć ustawień, sieć (kilka Maszyn przez prawdziwe
 UDP, powtórzony numer stacji, czat w BASIC-u) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
+
+Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle
+czekania, pady, DMA do OAM), losowe programy 6502 tłumaczone na 6809 i porównywane
+z emulatorem wzorcowym (`MASZYNA_NES_RANDOM=N` – więcej programów), prawdziwe gry z `gry-nes/`
+(jeśli pobrane) i nestest (`MASZYNA_NES_TESTS=katalog`).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

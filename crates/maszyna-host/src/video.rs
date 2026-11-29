@@ -11,9 +11,45 @@ use std::sync::Arc;
 pub const BORDER: usize = 16;
 pub const FRAME_W: usize = WIDTH + 2 * BORDER;
 pub const FRAME_H: usize = HEIGHT + 2 * BORDER;
+/// Klatka obrazu karty NES (256×240 z ramką).
+pub const NES_FRAME_W: usize = 256 + 2 * BORDER;
+pub const NES_FRAME_H: usize = 240 + 2 * BORDER;
 
-/// Rysuje całą klatkę (z ramką) jako 0xRRGGBB, `FRAME_W × FRAME_H` punktów.
-pub fn render_frame<T: Terminal, S: Storage>(sys: &System<T, S>, out: &mut Vec<u32>) {
+/// Czy okno pokazuje obraz karty NES?
+pub fn nes_display<T: Terminal, S: Storage>(sys: &System<T, S>) -> bool {
+    sys.nes.enabled && sys.nes.display
+}
+
+/// Wymiary klatki dla bieżącego trybu.
+pub fn frame_dims<T: Terminal, S: Storage>(sys: &System<T, S>) -> (usize, usize) {
+    if nes_display(sys) {
+        (NES_FRAME_W, NES_FRAME_H)
+    } else {
+        (FRAME_W, FRAME_H)
+    }
+}
+
+/// Rysuje obraz NES (256×240, ostatnia ukończona klatka) w ramce.
+pub fn render_nes(ppu: &maszyna_core::devices::nes::ppu::Ppu, out: &mut Vec<u32>, w: usize, x0: usize, y0: usize) {
+    use maszyna_core::devices::nes::palette::rgb;
+    for y in 0..240 {
+        let e = ppu.last_emphasis[y];
+        let row = &mut out[(y + y0) * w + x0..][..256];
+        for (x, px) in row.iter_mut().enumerate() {
+            *px = rgb(ppu.last_frame[y * 256 + x], e);
+        }
+    }
+}
+
+/// Rysuje całą klatkę (z ramką) jako 0xRRGGBB; zwraca jej wymiary
+/// (`FRAME_W × FRAME_H`, a przy obrazie karty NES `NES_FRAME_W × NES_FRAME_H`).
+pub fn render_frame<T: Terminal, S: Storage>(sys: &System<T, S>, out: &mut Vec<u32>) -> (usize, usize) {
+    if nes_display(sys) {
+        out.clear();
+        out.resize(NES_FRAME_W * NES_FRAME_H, 0);
+        render_nes(&sys.nes.ppu, out, NES_FRAME_W, BORDER, BORDER);
+        return (NES_FRAME_W, NES_FRAME_H);
+    }
     out.clear();
     out.resize(FRAME_W * FRAME_H, PALETTE_RGB[sys.video.border as usize]);
     let mut line = [0u8; WIDTH];
@@ -24,6 +60,7 @@ pub fn render_frame<T: Terminal, S: Storage>(sys: &System<T, S>, out: &mut Vec<u
             *px = PALETTE_RGB[c as usize & 15];
         }
     }
+    (FRAME_W, FRAME_H)
 }
 
 /// Zapisuje klatkę do pliku PNG.
@@ -45,6 +82,24 @@ struct KeyForwarder {
     ctrl: bool,
     /// Stan klawiszy dla rejestru $FF50.
     keys: Arc<AtomicU8>,
+    /// Stan pada NES (karta NES).
+    pad: Arc<AtomicU8>,
+}
+
+/// Bit pada NES: X = A, Z = B, Shift/Tab = Select, Enter = Start, strzałki.
+pub fn pad_bit(k: minifb::Key) -> u8 {
+    use minifb::Key::*;
+    match k {
+        X => 0x01,
+        Z => 0x02,
+        LeftShift | RightShift | Tab => 0x04,
+        Enter | NumPadEnter => 0x08,
+        Up => 0x10,
+        Down => 0x20,
+        Left => 0x40,
+        Right => 0x80,
+        _ => 0,
+    }
 }
 
 /// Bit rejestru stanu klawiszy ($FF50).
@@ -80,6 +135,14 @@ impl minifb::InputCallback for KeyForwarder {
                 self.keys.fetch_or(bit, Ordering::SeqCst);
             } else {
                 self.keys.fetch_and(!bit, Ordering::SeqCst);
+            }
+        }
+        let pb = pad_bit(key);
+        if pb != 0 {
+            if down {
+                self.pad.fetch_or(pb, Ordering::SeqCst);
+            } else {
+                self.pad.fetch_and(!pb, Ordering::SeqCst);
             }
         }
         if !down {
@@ -164,32 +227,69 @@ fn window_error(e: minifb::Error) -> String {
 pub struct VideoWindow {
     window: minifb::Window,
     keys: Arc<AtomicU8>,
+    pad: Arc<AtomicU8>,
+    tx: Sender<u8>,
+    quit: Arc<AtomicBool>,
+    brk: Arc<AtomicBool>,
+    dims: (usize, usize),
     was_active: bool,
     frame: Vec<u32>,
     scaled: Vec<u32>,
     scale: usize,
 }
 
+/// Okno minifb z przekazywaniem klawiszy.
+#[allow(clippy::too_many_arguments)]
+pub fn make_window(
+    title: &str,
+    w: usize,
+    h: usize,
+    tx: Sender<u8>,
+    quit: Arc<AtomicBool>,
+    brk: Arc<AtomicBool>,
+    keys: Arc<AtomicU8>,
+    pad: Arc<AtomicU8>,
+) -> Result<minifb::Window, String> {
+    let create = || minifb::Window::new(title, w, h, minifb::WindowOptions::default());
+    let mut window = match create() {
+        // Metoda wprowadzania z XMODIFIERS (np. IBus, fcitx) nie odpowiada – Maszyna
+        // jej nie potrzebuje, więc spróbuj ponownie z wbudowaną obsługą klawiatury Xlib.
+        Err(minifb::Error::WindowCreate(d)) if d.contains("XOpenIM") => {
+            std::env::set_var("XMODIFIERS", "@im=none");
+            create()
+        }
+        other => other,
+    }
+    .map_err(window_error)?;
+    window.set_input_callback(Box::new(KeyForwarder { tx, quit, brk, ctrl: false, keys, pad }));
+    Ok(window)
+}
+
 impl VideoWindow {
     /// Otwiera okno. Klawisze trafiają do `keys`; Ctrl+] i zamknięcie okna ustawiają `quit`.
     pub fn open(scale: usize, keys: Sender<u8>, quit: Arc<AtomicBool>, brk: Arc<AtomicBool>) -> Result<Self, String> {
         let scale = scale.clamp(1, 8);
-        let create = || {
-            minifb::Window::new("Maszyna 6809", FRAME_W * scale, FRAME_H * scale, minifb::WindowOptions::default())
-        };
-        let mut window = match create() {
-            // Metoda wprowadzania z XMODIFIERS (np. IBus, fcitx) nie odpowiada – Maszyna
-            // jej nie potrzebuje, więc spróbuj ponownie z wbudowaną obsługą klawiatury Xlib.
-            Err(minifb::Error::WindowCreate(d)) if d.contains("XOpenIM") => {
-                std::env::set_var("XMODIFIERS", "@im=none");
-                create()
-            }
-            other => other,
-        }
-        .map_err(window_error)?;
         let state = Arc::new(AtomicU8::new(0));
-        window.set_input_callback(Box::new(KeyForwarder { tx: keys, quit, brk, ctrl: false, keys: state.clone() }));
-        Ok(VideoWindow { window, keys: state, was_active: false, frame: Vec::new(), scaled: Vec::new(), scale })
+        let pad = Arc::new(AtomicU8::new(0));
+        let window = make_window("Maszyna 6809", FRAME_W * scale, FRAME_H * scale, keys.clone(), quit.clone(), brk.clone(), state.clone(), pad.clone())?;
+        Ok(VideoWindow {
+            window,
+            keys: state,
+            pad,
+            tx: keys,
+            quit,
+            brk,
+            dims: (FRAME_W, FRAME_H),
+            was_active: false,
+            frame: Vec::new(),
+            scaled: Vec::new(),
+            scale,
+        })
+    }
+
+    /// Stan pada NES z klawiatury okna.
+    pub fn pad(&self) -> u8 {
+        self.pad.load(Ordering::SeqCst)
     }
 
     pub fn is_open(&self) -> bool {
@@ -207,6 +307,7 @@ impl VideoWindow {
         let active = self.window.is_active();
         if self.was_active && !active {
             self.keys.store(0, Ordering::SeqCst);
+            self.pad.store(0, Ordering::SeqCst);
         }
         self.was_active = active;
         self.keys.load(Ordering::SeqCst)
@@ -214,12 +315,22 @@ impl VideoWindow {
 
     /// Rysuje bieżący obraz i obsługuje zdarzenia okna.
     pub fn update<T: Terminal, S: Storage>(&mut self, sys: &System<T, S>) {
-        render_frame(sys, &mut self.frame);
+        let (fw, fh) = render_frame(sys, &mut self.frame);
         let s = self.scale;
-        let (w, h) = (FRAME_W * s, FRAME_H * s);
+        if (fw, fh) != self.dims {
+            // inny tryb (obraz NES) – nowe okno o właściwych wymiarach
+            // puszczenia klawiszy trafiłyby do starego okna – zaczynamy bez wciśniętych
+            self.keys.store(0, Ordering::SeqCst);
+            self.pad.store(0, Ordering::SeqCst);
+            self.dims = (fw, fh); // także przy błędzie: bez ponawiania co klatkę
+            if let Ok(w) = make_window("Maszyna 6809", fw * s, fh * s, self.tx.clone(), self.quit.clone(), self.brk.clone(), self.keys.clone(), self.pad.clone()) {
+                self.window = w;
+            }
+        }
+        let (w, h) = (fw * s, fh * s);
         self.scaled.resize(w * h, 0);
         for y in 0..h {
-            let src = &self.frame[(y / s) * FRAME_W..][..FRAME_W];
+            let src = &self.frame[(y / s) * fw..][..fw];
             let dst = &mut self.scaled[y * w..][..w];
             for (x, px) in dst.iter_mut().enumerate() {
                 *px = src[x / s];

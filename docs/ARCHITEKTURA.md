@@ -18,7 +18,8 @@
 │                                  ├─ Video             ($FF40, obraz w stronie RAM)│
 │                                  ├─ Psg (AY-3-8912)   ($FF60, próbki dla platformy)│
 │                                  ├─ Nvram             ($FF52, pamięć ustawień)    │
-│                                  └─ NetController     ($FF70, przez impl NetLink) │
+│                                  ├─ NetController     ($FF70, przez impl NetLink) │
+│                                  └─ NesCard (PPU, APU, pady NES; gdy SYSCTL b1)   │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -170,6 +171,16 @@ od właściwej próbki. Platforma ustawia częstotliwość próbkowania
 lub `aplay`, bez zależności od bibliotek ALSA przy kompilacji, a `--wav PLIK`
 nagrywa je do pliku. Na Pico 2 te same próbki mogą trafić do PWM lub
 przetwornika I²S.
+
+### Karta NES
+
+Opcjonalna karta rozszerzeń (`devices::nes`, cecha `nes`) z układem obrazu zgodnym
+z PPU 2C02, dźwięku zgodnym z APU 2A03, dwoma portami padów NES i zegarem wirtualnym
+NES. Włącza ją bit 1 rejestru `SYSCTL`; wtedy zajmuje `$FE00-$FEFF` (port czasu)
+i `$FF80-$FFBF` (rejestry). Służy grom NES przetłumaczonym na kod 6809 przez
+`maszyna nes translate` – opis, rejestry i wyniki porównań w [NES.md](NES.md). Na PC okno
+`--video` pokazuje wtedy obraz NES 256×240, klawiatura działa jak pad, a dźwięk APU trafia
+do `--sound`/`--wav`.
 
 ### Stan klawiszy
 

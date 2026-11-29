@@ -6,7 +6,7 @@ use maszyna_host::audio::{Player, WavWriter, SAMPLE_RATE};
 use maszyna_host::net::{UdpLink, DEFAULT_PORT};
 use maszyna_host::nvram::{describe, NvramFile};
 use maszyna_host::term::ConsoleTerminal;
-use maszyna_host::video::{render_frame, save_png, VideoWindow, FRAME_H, FRAME_W};
+use maszyna_host::video::{render_frame, save_png, VideoWindow};
 use maszyna_host::{DEFAULT_CLOCK_HZ, MONITOR_ROM};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -41,6 +41,21 @@ UŻYCIE:
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
                                    utwórz obraz dysku w dowolnym miejscu (opcjonalnie startowy)
 
+  maszyna nes translate GRA.nes [-o PLIK.img | --name NAZWA] [--label TEKST] [--listing PLIK.asm]
+                                   przetłumacz grę NES (mapper 0) na kod 6809: dysk startowy
+                                   (polecenie B w monitorze uruchamia grę; obraz w oknie --video;
+                                   pad: strzałki, X = A, Z = B, Enter = Start, Shift/Tab = Select)
+  maszyna nes compare GRA.nes [--frames N] [--input SKRYPT|@PLIK] [--png KATALOG]
+                                   uruchom grę w emulatorze wzorcowym NES i przetłumaczoną na Maszynie,
+                                   porównaj każdą klatkę, stan przy każdym NMI i dostępy do urządzeń
+  maszyna nes side GRA.nes [--scale N] [--frames N] [--png PLIK]
+                                   okno: wzorzec NES i Maszyna obok siebie, ten sam pad, porównanie na żywo
+                                   (--frames: koniec po N klatkach, --png: zapisz ostatni widok)
+      --trace N [--input ...]      (translate/compare/side) przed tłumaczeniem przejdź N klatek
+                                   w emulatorze wzorcowym i dołącz znalezione punkty wejścia
+      skrypt wejścia: klatka:przyciski szesnastkowo, np. 200:08,210:00 (b0 A, b1 B, b2 Select,
+                                   b3 Start, b4 góra, b5 dół, b6 lewo, b7 prawo)
+
   maszyna disk list                lista dysków w bibliotece
   maszyna disk create NAZWA [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin]
                                    utwórz dysk w bibliotece (domyślnie 1024 KB)
@@ -58,6 +73,7 @@ fn main() -> ExitCode {
         Some("asm") => cmd_asm(&args[1..]),
         Some("mkdisk") => cmd_mkdisk(&args[1..]),
         Some("disk") => cmd_disk(&args[1..]),
+        Some("nes") => cmd_nes(&args[1..]),
         _ => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -143,6 +159,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
         return Err("--ram: od 64 do 4096 KB, wielokrotność 16".into());
     }
+    let mhz_explicit = o.get(&["--mhz"])?.is_some();
     let mhz: f64 = o.get(&["--mhz"])?.map(|s| s.parse().map_err(|_| "--mhz: liczba")).transpose()?.unwrap_or(2.0);
     let clock_hz = if mhz > 0.0 { (mhz * 1e6) as u32 } else { DEFAULT_CLOCK_HZ };
 
@@ -252,18 +269,30 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     if player.is_some() || wav.is_some() {
         m.sys.sound.set_sample_rate(SAMPLE_RATE);
+        m.sys.nes.apu.set_sample_rate(SAMPLE_RATE);
     }
+    // gra NES: czas płynie według zegara NES (1 789 773 Hz) karty
+    let mut nes_clock: Option<(Instant, u64)> = None;
     let trace = o.flag("--trace");
     // porcja 10 ms czasu emulowanego
     let slice = (clock_hz / 100) as u64;
-    let start = Instant::now();
+    // punkt odniesienia tempa 6809: (chwila, cykle); przestawiany, gdy gra NES biegnie
+    // bez ograniczenia, żeby po wyłączeniu karty nie odsypiać nadwyżki cykli
+    let mut pace = (Instant::now(), 0u64);
+    let mut nes_frame = 0u64;
     let mut last_activity = Instant::now();
 
     let result = loop {
         if let Some(w) = window.as_mut() {
             m.sys.keys = w.keys();
+            let p = w.pad();
+            if p != m.sys.nes.pads[0] {
+                m.sys.nes.pads_next = Some([p, 0]);
+            }
         }
-        if brk.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        // przerwanie (Ctrl+B) nie w czasie gry NES: ROM wyłączony, kod gry nie używa
+        // przerwań 6809, więc NMI skoczyłoby pod przypadkowy wektor w RAM
+        if brk.swap(false, std::sync::atomic::Ordering::SeqCst) && !m.sys.nes.enabled {
             m.cpu.nmi();
         }
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
@@ -273,8 +302,26 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         if m.sys.terminal.host.flush() {
             last_activity = Instant::now();
         }
+        // przy włączonej karcie NES dźwięk daje APU (czas NES); próbki AY są wtedy pomijane,
+        // bo 6809 może pracować szybciej niż w czasie rzeczywistym
+        let nes_sound = m.sys.nes.enabled;
         loop {
             let n = m.sys.sound.read_samples(&mut samples);
+            if n == 0 {
+                break;
+            }
+            if nes_sound {
+                continue;
+            }
+            if let Some(p) = player.as_mut() {
+                p.play(&samples[..n]);
+            }
+            if let Some(w) = wav.as_mut() {
+                w.write(&samples[..n]).map_err(|e| e.to_string())?;
+            }
+        }
+        loop {
+            let n = m.sys.nes.apu.read_samples(&mut samples);
             if n == 0 {
                 break;
             }
@@ -290,7 +337,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             other => break other,
         }
         if let Some(w) = window.as_mut() {
-            if last_frame.elapsed() >= Duration::from_millis(20) {
+            // obraz NES: każda gotowa klatka (60,1 Hz); inaczej co 20 ms
+            let frame_ready = m.sys.nes.enabled && m.sys.nes.ppu.frames_done != nes_frame;
+            if frame_ready || (!m.sys.nes.enabled && last_frame.elapsed() >= Duration::from_millis(20)) {
+                nes_frame = m.sys.nes.ppu.frames_done;
                 w.update(&m.sys);
                 last_frame = Instant::now();
             }
@@ -305,8 +355,24 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         if m.sys.terminal.host.eof && last_activity.elapsed() > Duration::from_secs(1) {
             break StopReason::Exit(0);
         }
-        if mhz > 0.0 {
-            let due = start + Duration::from_secs_f64(m.cpu.cycles as f64 / clock_hz as f64);
+        let nes_on = m.sys.nes.enabled;
+        if nes_on {
+            let c = m.sys.nes.cycles;
+            let (t0, c0) = match nes_clock {
+                Some((t0, c0)) if c >= c0 => (t0, c0),
+                _ => *nes_clock.insert((Instant::now(), c)),
+            };
+            let due = t0 + Duration::from_secs_f64((c - c0) as f64 / 1_789_773.0);
+            let now = Instant::now();
+            if due > now {
+                std::thread::sleep(due - now);
+            }
+        }
+        // bez --mhz gra NES dostaje tyle cykli 6809, ile potrzebuje
+        if nes_on && !mhz_explicit {
+            pace = (Instant::now(), m.cpu.cycles);
+        } else if mhz > 0.0 {
+            let due = pace.0 + Duration::from_secs_f64(m.cpu.cycles.saturating_sub(pace.1) as f64 / clock_hz as f64);
             let now = Instant::now();
             if due > now {
                 std::thread::sleep(due - now);
@@ -316,8 +382,8 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let regs = m.cpu.r;
     if let Some(p) = &png_out {
         let mut frame = Vec::new();
-        render_frame(&m.sys, &mut frame);
-        save_png(p, &frame, FRAME_W, FRAME_H).map_err(|e| format!("{}: {e}", p.display()))?;
+        let (w, h) = render_frame(&m.sys, &mut frame);
+        save_png(p, &frame, w, h).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     drop(window);
     drop(player);
@@ -353,7 +419,12 @@ fn run_traced<T: maszyna_core::Terminal, D: Storage>(m: &mut Machine<T, D>, cycl
     let target = m.cpu.cycles + cycles;
     while m.cpu.cycles < target {
         let pc = m.cpu.r.pc;
-        let bytes: Vec<String> = (0..4).map(|i| format!("{:02X}", m.sys.read(pc.wrapping_add(i)))).collect();
+        // odczyt portów karty NES przesuwa czas gry – tych bajtów nie czytamy
+        let card = m.sys.nes.enabled;
+        let bytes: Vec<String> = (0..4)
+            .map(|i| pc.wrapping_add(i))
+            .map(|a| if card && a >= 0xFE00 { "--".into() } else { format!("{:02X}", m.sys.read(a)) })
+            .collect();
         eprint!("{}  [{}]\r\n", fmt_regs(&m.cpu.r), bytes.join(" "));
         let r = m.run(1);
         if r != StopReason::Budget {
@@ -514,4 +585,139 @@ fn cmd_disk(args: &[String]) -> Result<u8, String> {
         other => return Err(format!("nieznane polecenie disk {other}")),
     }
     Ok(0)
+}
+
+fn cmd_nes(args: &[String]) -> Result<u8, String> {
+    use maszyna_nes::compare::{compare, run_machine, run_reference, Input};
+    use maszyna_nes::ines::Rom;
+    use maszyna_nes::translate::{translate, Options};
+    let o = Opts::parse(args, &[]);
+    o.check(&["-o", "--name", "--label", "--lib", "--trace", "--input", "--listing", "--frames", "--png", "--scale"])?;
+    let sub = o.free.first().map(String::as_str).ok_or("brak polecenia: translate, compare lub side")?;
+    let path = o.free.get(1).ok_or("brak pliku .nes")?;
+    let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let rom = Rom::parse(&data)?;
+    let input = match o.get(&["--input"])? {
+        None => Input::default(),
+        Some(s) => {
+            let text = match s.strip_prefix('@') {
+                Some(f) => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?,
+                None => s.to_string(),
+            };
+            Input::parse(&text)?
+        }
+    };
+    let opts = match o.get(&["--trace"])? {
+        Some(n) => {
+            let n = parse_num(n)? as usize;
+            let h = maszyna_nes::refnes::trace_hints(&rom, n, &input);
+            println!(
+                "ślad wzorcowy: {n} klatek, {} rozkazów, {} celów skoków dynamicznych, {} dostępów pośrednich do urządzeń",
+                h.executed.len(),
+                h.entries.len(),
+                h.io_sites.len()
+            );
+            h
+        }
+        None => Options::default(),
+    };
+    let t = Instant::now();
+    let out = translate(&rom, &opts)?;
+    let st = &out.stats;
+    println!(
+        "przetłumaczono w {:.0?}: {} bloków, {} rozkazów 6502 -> {} B kodu 6809 (+ biblioteka {} B), {} okien czasu, {} pętli czekania, banków kodu: {}, dalekich skoków: {}",
+        t.elapsed(),
+        st.leaders,
+        st.gen.insns,
+        st.code_bytes,
+        st.runtime_bytes,
+        st.windows,
+        st.idle_loops,
+        st.banks,
+        st.far_jumps
+    );
+    match sub {
+        "translate" => {
+            if let Some(l) = o.get(&["--listing"])? {
+                std::fs::write(l, &out.source).map_err(|e| format!("{l}: {e}"))?;
+            }
+            let label = o.get(&["--label"])?.map(str::to_string).unwrap_or_else(|| {
+                let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("NES");
+                format!("NES: {stem}")
+            });
+            if let Some(name) = o.get(&["--name"])? {
+                let mut lib = open_library(&o)?;
+                let _ = lib.delete(name);
+                let kb = (out.disk.len() as u32).div_ceil(1024).max(1024).next_multiple_of(2);
+                let e = lib.create(name, kb, "").map_err(|e| error_text(e).to_string())?;
+                let mut img = out.disk.clone();
+                img.resize(e.sectors as usize * SECTOR_SIZE, 0);
+                std::fs::write(&e.path, img).map_err(|e| e.to_string())?;
+                store_label(&e.path, &label).map_err(|e| e.to_string())?;
+                println!("dysk {} w bibliotece: {}", e.name, e.path.display());
+                println!("uruchomienie: maszyna run --disk {} --video   (w monitorze: B)", e.name);
+            } else {
+                let p = o.get(&["-o"])?.map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("img"));
+                std::fs::write(&p, &out.disk).map_err(|e| format!("{}: {e}", p.display()))?;
+                store_label(&p, &label).map_err(|e| e.to_string())?;
+                println!("dysk startowy: {} ({} KB)", p.display(), out.disk.len() / 1024);
+            }
+            Ok(0)
+        }
+        "compare" => {
+            let frames = o.get(&["--frames"])?.map(parse_num).transpose()?.unwrap_or(1800) as usize;
+            let t = Instant::now();
+            let r = run_reference(&rom, frames, &input, SAMPLE_RATE);
+            println!("wzorzec NES: {} klatek w {:.1?}", r.frames.len(), t.elapsed());
+            let t = Instant::now();
+            let m = run_machine(&out.disk, MONITOR_ROM, frames, &input, SAMPLE_RATE, 1 << 40);
+            println!("Maszyna 6809: {} klatek w {:.1?}", m.frames.len(), t.elapsed());
+            if let Some(e) = &m.error {
+                println!("  błąd: {e}");
+            }
+            let secs = m.nes_cycles as f64 / 1_789_773.0;
+            println!(
+                "  {} cykli 6809 na {:.1} s gry NES = średnio {:.2} MHz; interpreter: {} rozkazów; tryb dokładny: {} razy",
+                m.cpu6809_cycles,
+                secs,
+                m.cpu6809_cycles as f64 / secs.max(1e-9) / 1e6,
+                m.interpreted,
+                m.card.map_or(0, |c| c.precise)
+            );
+            let rep = compare(&r, &m);
+            print!("{}", rep.text);
+            if let Some(dir) = o.get(&["--png"])? {
+                let dir = PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let n = r.frames.len().min(m.frames.len());
+                for k in (0..n).filter(|&k| r.frames[k] != m.frames[k]).take(10).chain(std::iter::once(n.saturating_sub(1))) {
+                    for (tag, f) in [("wzorzec", &r.frames[k]), ("maszyna", &m.frames[k])] {
+                        let mut buf = vec![0u32; 256 * 240];
+                        for y in 0..240 {
+                            for x in 0..256 {
+                                buf[y * 256 + x] = maszyna_core::devices::nes::palette::rgb(f.pixels[y * 256 + x], f.emphasis[y]);
+                            }
+                        }
+                        let p = dir.join(format!("{tag}_{k:05}.png"));
+                        save_png(&p, &buf, 256, 240).map_err(|e| e.to_string())?;
+                    }
+                }
+                println!("klatki zapisane w {}", dir.display());
+            }
+            if rep.identical() && m.error.is_none() {
+                println!("WYNIK: przebiegi identyczne");
+                Ok(0)
+            } else {
+                println!("WYNIK: przebiegi różne");
+                Ok(3)
+            }
+        }
+        "side" => {
+            let scale = o.get(&["--scale"])?.map(parse_num).transpose()?.unwrap_or(2) as usize;
+            let frames = o.get(&["--frames"])?.map(parse_num).transpose()?.unwrap_or(0) as u64;
+            let png = o.get(&["--png"])?.map(PathBuf::from);
+            maszyna_host::nesview::side_by_side(&rom, out.disk, MONITOR_ROM, scale, frames, png.as_deref(), &input)
+        }
+        other => Err(format!("nieznane polecenie nes {other}")),
+    }
 }

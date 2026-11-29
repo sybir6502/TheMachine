@@ -68,6 +68,7 @@ Rules followed by the monitor and the sample programs:
 | `$E000-$FEFF` | monitor ROM (8 KB) when `SYSCTL` b0 = 1 (after reset); otherwise window 3 RAM |
 | `$FF00-$FF7F` | **device registers** – always; they hide ROM and RAM |
 | `$FF80-$FFFF` | ROM (including the interrupt vectors `$FFF0-$FFFF`) when the ROM is enabled |
+| `$FE00-$FEFF`, `$FF80-$FFBF` | **NES card** when `SYSCTL` b1 = 1 (hides ROM and RAM; see [NES.md](NES.md)) |
 
 Writes to ROM addresses go to the RAM underneath. With the ROM switched off
 (`SYSCTL` = 0) the whole `$E000-$FFFF` area except I/O is RAM, and the program must
@@ -155,7 +156,7 @@ Unused addresses in this area read as `$FF`; writes to them have no effect.
 
 | address | R/W | name | meaning |
 |---|---|---|---|
-| `$FF00` | R/W | SYSCTL | b0 = ROM enabled |
+| `$FF00` | R/W | SYSCTL | b0 = ROM enabled, b1 = NES card visible (`$FE00-$FEFF`, `$FF80-$FFBF`) |
 | `$FF01` | W | EXIT | stop the emulator with exit code = value written |
 | `$FF02` | R | ID | `'M'` – machine identifier |
 | `$FF03` | R | PAGES | number of 16 KB RAM pages (0 = 256) |
@@ -236,6 +237,9 @@ $FF20-$FF2B  disk        $FF52-$FF53  settings memory
 $FF2C-$FF2F  free        $FF54-$FF5F  free
 $FF20-$FF2B  disk
 $FF2C-$FF2F  free
+
+with SYSCTL b1 = 1: $FE00-$FEFF NES card timing port, $FF80-$FFBF NES card registers
+(PPU, control, APU and pads) – see NES.md
 ```
 
 ## 7. Image memory (page 4)

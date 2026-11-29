@@ -1,0 +1,13 @@
+[package]
+name = "nes-crosscheck"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Porownanie obrazu wzorcowego emulatora NES Maszyny z niezaleznym emulatorem (TetaNES)"
+
+[workspace]
+
+[dependencies]
+maszyna-nes = { path = "../../crates/maszyna-nes" }
+maszyna-core = { path = "../../crates/maszyna-core", features = ["nes"] }
+tetanes-core = { version = "1.0.0", default-features = false }
