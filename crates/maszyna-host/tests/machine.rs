@@ -646,3 +646,140 @@ fn demo_runs_at_full_frame_rate() {
     assert_eq!((m.sys.sound.reg(8), m.sys.sound.reg(9), m.sys.sound.reg(10)), (0, 0, 0));
     assert!(m.sys.terminal.host.output_text().ends_with("> "));
 }
+
+/// ARKUSZ 6809: maszyna z arkuszem w pamięci, sterowana klawiszami.
+struct Arkusz {
+    a: maszyna_asm::Assembly,
+}
+
+impl Arkusz {
+    fn new() -> Self {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/arkusz.asm");
+        Arkusz { a: maszyna_asm::assemble_file(&p).unwrap() }
+    }
+    fn disk(&self) -> Vec<u8> {
+        let (lo, hi) = self.a.range().unwrap();
+        boot_image(&self.a.image(lo, hi, 0), lo, self.a.entry.unwrap(), 2048).unwrap()
+    }
+}
+
+fn peek(m: &mut Machine<ScriptTerminal, RamDisk>, addr: u16) -> u8 {
+    let p = m.sys.phys(addr);
+    m.sys.ram()[p]
+}
+
+/// Typ i wartość (x100) komórki, np. ("B", 5); None = pusta.
+fn cell(m: &mut Machine<ScriptTerminal, RamDisk>, col: char, row: u16) -> Option<(u8, i32, bool, String)> {
+    let i = (row - 1) * 26 + (col as u16 - 'A' as u16);
+    let ip = 0x7300 + i * 2;
+    let rec = u16::from_be_bytes([peek(m, ip), peek(m, ip + 1)]);
+    if rec == 0 {
+        return None;
+    }
+    let v = i32::from_be_bytes([peek(m, rec + 1), peek(m, rec + 2), peek(m, rec + 3), peek(m, rec + 4)]);
+    let err = peek(m, rec + 5) != 0;
+    let mut txt = String::new();
+    for k in 0..24 {
+        let c = peek(m, rec + 7 + k);
+        if c == 0 {
+            break;
+        }
+        txt.push(c as char);
+    }
+    Some((peek(m, rec), v, err, txt))
+}
+
+fn screen_rows(m: &Machine<ScriptTerminal, RamDisk>) -> Vec<String> {
+    let page = m.sys.video_page();
+    (0..25).map(|r| page[r * 40..r * 40 + 40].iter().map(|&c| (c & 0x7F) as char).collect::<String>().trim_end().to_string()).collect()
+}
+
+fn keys(m: &mut Machine<ScriptTerminal, RamDisk>, s: &str) {
+    m.sys.terminal.host.input.extend(s.bytes());
+    // obsłuż wszystkie znaki (i przeliczenie), z zapasem czasu
+    for _ in 0..400 {
+        m.run(CLOCK as u64 / 50);
+        if m.sys.terminal.host.input.is_empty() {
+            m.run(CLOCK as u64 / 5);
+            return;
+        }
+    }
+    panic!("arkusz nie przyjął wszystkich klawiszy");
+}
+
+#[test]
+fn arkusz_formulas_copy_and_disk() {
+    let ark = Arkusz::new();
+    let mut disk = ark.disk();
+    let mut ram = vec![0u8; 512 * 1024];
+    let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new("B\n"), RamDisk { data: &mut disk }, CLOCK);
+    m.run(CLOCK as u64);
+    assert_eq!(m.sys.video.mode, 1, "arkusz działa w trybie tekstowym");
+    let (up, dn, rt) = ("\x1b[A", "\x1b[B", "\x1b[C");
+    let _ = dn;
+
+    // liczby, teksty, formuły; A3 odwołuje się do komórki niżej (A4)
+    keys(&mut m, "1500\r230,5\r=A4*2\r-12.345\r\"77\rabc\r");
+    assert_eq!(cell(&mut m, 'A', 1).unwrap().1, 150000);
+    assert_eq!(cell(&mut m, 'A', 2).unwrap().1, 23050);
+    assert_eq!(cell(&mut m, 'A', 4).unwrap().1, -1234); // dwa miejsca po przecinku (obcięte)
+    assert_eq!(cell(&mut m, 'A', 3).unwrap().1, -2468); // przeliczone "w przód"
+    let a5 = cell(&mut m, 'A', 5).unwrap();
+    assert_eq!((a5.0, a5.3.as_str()), (2, "77")); // tekst wymuszony cudzysłowem
+    assert_eq!(cell(&mut m, 'A', 6).unwrap().3, "abc");
+
+    // funkcje i zaokrąglanie
+    keys(&mut m, &format!("{up}{up}{up}{up}{up}{up}{rt}=SUMA(A1:A4)\r=A1/7\r=SREDNIA(A1:A2)\r=ILE(A1:A6)\r=MIN(A1:A4)\r=MAX(A1:A4)\r=2,5*-3\r=(1+2)*3-4/8\r"));
+    let v = |m: &mut Machine<ScriptTerminal, RamDisk>, c, r| cell(m, c, r).unwrap().1;
+    assert_eq!(v(&mut m, 'B', 1), 150000 + 23050 - 2468 - 1234);
+    assert_eq!(v(&mut m, 'B', 2), 21429); // 1500/7 = 214,2857 -> 214,29
+    assert_eq!(v(&mut m, 'B', 3), 86525); // (1500 + 230,5) / 2
+    assert_eq!(v(&mut m, 'B', 4), 400); // 4 komórki z liczbami (teksty się nie liczą)
+    assert_eq!(v(&mut m, 'B', 5), -2468);
+    assert_eq!(v(&mut m, 'B', 6), 150000);
+    assert_eq!(v(&mut m, 'B', 7), -750);
+    assert_eq!(v(&mut m, 'B', 8), 850);
+
+    // błędy: dzielenie przez 0, składnia, przepełnienie, odwołanie do błędu
+    keys(&mut m, "=1/0\r=2+*3\r=10000000*10000000\r=B9+1\r");
+    for r in 9..=12 {
+        assert!(cell(&mut m, 'B', r).unwrap().2, "B{r} powinno mieć błąd");
+    }
+    assert!(screen_rows(&m).iter().any(|l| l.contains("#BLAD")));
+
+    // kopiowanie z przesuwaniem odwołań: C1 = A1+$A$2 -> C1:E3
+    keys(&mut m, "/IC1\r=A1+$A$2\r");
+    keys(&mut m, &format!("{up}/KC1:E3\r"));
+    assert_eq!(cell(&mut m, 'D', 2).unwrap().3, "=B2+$A$2");
+    assert_eq!(cell(&mut m, 'E', 3).unwrap().3, "=C3+$A$2");
+    assert_eq!(v(&mut m, 'C', 3), -2468 + 23050);
+    assert_eq!(v(&mut m, 'D', 1), v(&mut m, 'B', 1) + 23050);
+
+    // szerokość kolumny, usuwanie, skok
+    keys(&mut m, "/S12\r/IA6\r/U");
+    assert!(cell(&mut m, 'A', 6).is_none());
+    assert_eq!(peek(&mut m, ark.a.symbol("COLW").unwrap() + 2), 12); // kursor był w kolumnie C
+
+    // zapis do slotu 3, nowy arkusz, wczytanie
+    keys(&mut m, "/Z3\r");
+    assert!(screen_rows(&m)[1].contains("Zapisano"), "{:?}", screen_rows(&m));
+    keys(&mut m, "/NT\r");
+    assert!(cell(&mut m, 'A', 1).is_none());
+    keys(&mut m, "/W3\r");
+    assert!(screen_rows(&m)[1].contains("Wczytano"));
+    assert_eq!(v(&mut m, 'A', 1), 150000);
+    assert_eq!(cell(&mut m, 'E', 3).unwrap().3, "=C3+$A$2");
+    keys(&mut m, "/W7\r");
+    assert!(screen_rows(&m)[1].contains("nie ma arkusza"));
+
+    // ekran: komórka B1 jako tekst w siatce, wiersz 0 pokazuje adres i formułę
+    keys(&mut m, "/IB1\r");
+    let s = screen_rows(&m);
+    assert!(s[0].starts_with("B1: =SUMA(A1:A4)"), "{:?}", s[0]);
+    assert!(s[3].contains("1500") && s[3].contains("1693.48"), "{:?}", s[3]);
+
+    // /X: powrót do monitora
+    keys(&mut m, "/X");
+    assert_eq!(m.sys.video.mode, 0);
+    assert!(m.sys.terminal.host.output_text().ends_with("> "));
+}

@@ -253,12 +253,13 @@ w oknie 2); punkt parzysty to starsze 4 bity, nieparzysty – młodsze.
 Adres `$3BA0` może się zmienić, gdy interpreter urośnie. Aktualną wolną pamięć podaje
 `FRE(0)` i komunikat po starcie BASIC-a.
 
-### Gra CEGIEŁKI i DEMO 6809
+### Gra CEGIEŁKI, DEMO 6809 i ARKUSZ 6809
 
 | program | kod i dane | uwagi |
 |---|---|---|
 | `sw/cegielki.asm` | `$1000-$1959` | obraz w oknie 2 przez cały czas gry |
 | `sw/demo.asm` | `$1000-$1BCC` | obraz w oknie 2; obsługa IRQ (muzyka) pod wektorem `$0106` |
+| `sw/arkusz.asm` | `$1000-$2680` | komórki w oknie 1: rekordy `$4000-$72FF` (408 × 32 B), indeks `$7300-$7FFF`; obraz w oknie 2 |
 
 ## 9. Dysk
 
@@ -270,6 +271,7 @@ Dysk to ciąg sektorów po 512 B. Znaczenie mają tylko te obszary:
 | 0, bajty `$10-$2F` | etykieta dysku (do 31 znaków, zakończona 0) |
 | od 1 | program startowy (wczytywany przez polecenie `B` monitora) |
 | 128 + 64·n do 191 + 64·n | slot `n` (0-9) programu BASIC (`SAVE n` / `LOAD n`) |
+| 800 + 40·n do 832 + 40·n | slot `n` (0-9) arkusza ARKUSZ 6809 (nagłówek + 32 sektory) |
 
 Dysk 1 MB (2048 sektorów) mieści wszystkie 10 slotów BASIC-a.
 

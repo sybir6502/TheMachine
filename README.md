@@ -107,6 +107,34 @@ Type `B` in the terminal; `Q` ends the demo.
 
 ![Demo](docs/img/demo.png)
 
+### ARKUSZ 6809 spreadsheet
+
+An original spreadsheet written in 6809 assembler (`sw/arkusz.asm`, *arkusz* = "sheet"),
+in the spirit of 1980s spreadsheets: a grid of columns A-Z and rows 1-64, numbers with two
+decimal places (32-bit fixed point), text, and formulas with automatic recalculation.
+
+```bash
+./target/release/maszyna disk create arkusz --boot sw/arkusz.asm --label "ARKUSZ 6809"
+```
+```bash
+./target/release/maszyna run --disk arkusz --video
+```
+
+| input | example |
+|---|---|
+| number | `1500`, `-3,5`, `1200.75` (comma or dot) |
+| text | `Rent`; a leading `"` forces text: `"123` |
+| formula | `=B2+C2`, `=(A1+A2)*3`, `=$A$1*B3` (`$` = absolute reference) |
+| functions | `=SUMA(B2:B6)` (sum), `=SREDNIA(…)` (average), `=MIN(…)`, `=MAX(…)`, `=ILE(…)` (count) |
+
+Arrows move the cursor, typing starts a new entry, Enter edits the current cell, an arrow
+key confirms an entry and moves on. The `/` key opens the commands: **Z** save (slot 0-9 on
+the disk), **W** load, **K** copy the current cell to a range (formula references are
+shifted, `$` parts stay), **U** delete, **S** column width, **I** go to cell, **N** new
+sheet, **X** quit. A formula error shows as `#BLAD` (error).
+
+![ARKUSZ 6809](docs/img/arkusz.png)
+
 ### Quick start (Ubuntu)
 
 ```bash
@@ -180,6 +208,7 @@ Input can also be piped, e.g. `printf 'B\nQ\n' | maszyna run --disk disk.img --m
 | `gama.bas` | C major scale on the sound generator |
 | `demo.asm` | demo: stars, bars, scrolling text and the "Nocny lot" music in an interrupt (assembler) |
 | `cegielki.asm` | CEGIELKI game: paddle, ball and bricks (assembler, 160×200 mode) |
+| `arkusz.asm` | ARKUSZ 6809 spreadsheet (assembler, text mode) |
 | `hello.asm` | calling the monitor API |
 | `litera.asm` | the smallest program: prints "A" |
 | `banktest.asm` | bank switching: writes and verifies every 16 KB page |
@@ -207,13 +236,14 @@ docs/en/BASIC.md      the MASZYNA BASIC language
 cargo test
 ```
 
-42 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+43 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
 (frequency, envelope, noise), the game with an automatic player, the monitor disassembler
 (every 6809 opcode and every indexed postbyte assembled back), the demo (50 frames per
-second, music, cleanup on exit).
+second, music, cleanup on exit), the spreadsheet (formulas, functions, copying with
+reference shifting, saving and loading).
 
 Checking that the core builds for a microcontroller (Cortex-M0+, as in the RP2040):
 
@@ -332,6 +362,34 @@ W terminalu wpisz `B`; `Q` kończy demo.
 
 ![Demo](docs/img/demo.png)
 
+### Arkusz kalkulacyjny ARKUSZ 6809
+
+Własny arkusz kalkulacyjny w asemblerze 6809 (`sw/arkusz.asm`), w duchu arkuszy z lat 80.:
+siatka kolumn A-Z i wierszy 1-64, liczby z dwoma miejscami po przecinku (32-bitowe,
+stałoprzecinkowe), teksty i formuły z automatycznym przeliczaniem.
+
+```bash
+./target/release/maszyna disk create arkusz --boot sw/arkusz.asm --label "ARKUSZ 6809"
+```
+```bash
+./target/release/maszyna run --disk arkusz --video
+```
+
+| wpis | przykład |
+|---|---|
+| liczba | `1500`, `-3,5`, `1200.75` (przecinek lub kropka) |
+| tekst | `Czynsz`; `"` na początku wymusza tekst: `"123` |
+| formuła | `=B2+C2`, `=(A1+A2)*3`, `=$A$1*B3` (`$` = odwołanie bezwzględne) |
+| funkcje | `=SUMA(B2:B6)`, `=SREDNIA(…)`, `=MIN(…)`, `=MAX(…)`, `=ILE(…)` |
+
+Strzałki przesuwają kursor, pisanie zaczyna nowy wpis, Enter poprawia komórkę, a strzałka
+zatwierdza wpis i przechodzi dalej. Klawisz `/` otwiera polecenia: **Z** zapisz (slot 0-9
+na dysku), **W** wczytaj, **K** kopiuj komórkę na zakres (odwołania w formułach się
+przesuwają, części z `$` zostają), **U** usuń, **S** szerokość kolumny, **I** idź do
+komórki, **N** nowy arkusz, **X** koniec. Błąd w formule pokazuje się jako `#BLAD`.
+
+![ARKUSZ 6809](docs/img/arkusz.png)
+
 ### Szybki start (Ubuntu)
 
 ```bash
@@ -403,6 +461,7 @@ Wejście można też podać potokiem, np. `printf 'B\nQ\n' | maszyna run --disk 
 | `gama.bas` | gama c-dur na generatorze dźwięku |
 | `demo.asm` | demo: gwiazdy, paski, przewijany napis i utwór „Nocny lot” w przerwaniu (asembler) |
 | `cegielki.asm` | gra CEGIEŁKI: paletka, piłka i cegły (asembler, tryb 160×200) |
+| `arkusz.asm` | arkusz kalkulacyjny ARKUSZ 6809 (asembler, tryb tekstowy) |
 | `hello.asm` | wywołania API monitora |
 | `litera.asm` | najmniejszy program: wypisuje „A” |
 | `banktest.asm` | przełączanie banków: zapisuje i weryfikuje każdą stronę 16 KB |
@@ -429,13 +488,14 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-42 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+43 testy: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
 dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deasembler monitora
 (każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem), demo
-(50 klatek na sekundę, muzyka, sprzątanie po wyjściu).
+(50 klatek na sekundę, muzyka, sprzątanie po wyjściu), arkusz (formuły, funkcje, kopiowanie
+z przesuwaniem odwołań, zapis i wczytanie).
 
 Sprawdzenie, czy rdzeń kompiluje się na mikrokontroler (Cortex-M0+, jak w RP2040):
 

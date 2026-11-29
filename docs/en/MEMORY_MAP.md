@@ -257,12 +257,13 @@ window 2); an even pixel is the upper 4 bits, an odd one the lower 4 bits.
 The address `$3BA0` may change when the interpreter grows. The current free memory is
 shown by `FRE(0)` and by the message after BASIC starts.
 
-### CEGIELKI game and DEMO 6809
+### CEGIELKI game, DEMO 6809 and ARKUSZ 6809
 
 | program | code and data | notes |
 |---|---|---|
 | `sw/cegielki.asm` | `$1000-$1959` | image in window 2 for the whole game |
 | `sw/demo.asm` | `$1000-$1BCC` | image in window 2; IRQ handler (music) via vector `$0106` |
+| `sw/arkusz.asm` | `$1000-$2680` | cells in window 1: records `$4000-$72FF` (408 × 32 B), index `$7300-$7FFF`; image in window 2 |
 
 ## 9. Disk
 
@@ -274,6 +275,7 @@ A disk is a sequence of 512-byte sectors. Only these areas have a meaning:
 | 0, bytes `$10-$2F` | disk label (up to 31 characters, zero-terminated) |
 | from 1 | boot program (loaded by the monitor's `B` command) |
 | 128 + 64·n to 191 + 64·n | slot `n` (0-9) for a BASIC program (`SAVE n` / `LOAD n`) |
+| 800 + 40·n to 832 + 40·n | slot `n` (0-9) for an ARKUSZ 6809 sheet (header + 32 sectors) |
 
 A 1 MB disk (2048 sectors) holds all 10 BASIC slots.
 
