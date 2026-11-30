@@ -5,6 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+# karta NES (PPU 2C02, APU 2A03, pady) dla gier przetłumaczonych z NES; ok. 150 KB
+# stanu w `System`, więc nie domyślnie (mikrokontrolery bez gier NES jej nie potrzebują)
+nes = []
+
 [dependencies]
 font8x8 = { version = "0.3", default-features = false }
 

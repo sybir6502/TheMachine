@@ -293,9 +293,18 @@ dependencies = [
  "crossterm",
  "maszyna-asm",
  "maszyna-core",
+ "maszyna-nes",
  "minifb",
  "png",
  "socket2",
+]
+
+[[package]]
+name = "maszyna-nes"
+version = "0.1.0"
+dependencies = [
+ "maszyna-asm",
+ "maszyna-core",
 ]
 
 [[package]]

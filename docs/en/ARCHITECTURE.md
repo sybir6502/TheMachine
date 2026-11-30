@@ -19,7 +19,8 @@
 │                                  ├─ Video             ($FF40, image in a RAM page)│
 │                                  ├─ Psg (AY-3-8912)   ($FF60, samples for host)   │
 │                                  ├─ Nvram             ($FF52, settings memory)    │
-│                                  └─ NetController     ($FF70, via impl NetLink)   │
+│                                  ├─ NetController     ($FF70, via impl NetLink)   │
+│                                  └─ NesCard (PPU, APU, NES pads; when SYSCTL b1)  │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -172,6 +173,16 @@ effect from the correct sample. The platform sets the sample rate
 (`sys.sound.read_samples`). On the PC `run --sound` sends them to `pacat`, `pw-cat`
 or `aplay`, so no ALSA development libraries are needed to build, and `--wav FILE`
 records them to a file. On a Pico 2 the same samples can go to PWM or an I²S DAC.
+
+### NES card
+
+An optional expansion card (`devices::nes`, cargo feature `nes`) with a picture chip
+compatible with the 2C02 PPU, a sound chip compatible with the 2A03 APU, two NES pad ports
+and a virtual NES clock. Bit 1 of `SYSCTL` enables it; it then occupies `$FE00-$FEFF`
+(timing port) and `$FF80-$FFBF` (registers). It serves NES games translated to 6809 code by
+`maszyna nes translate` – description, registers and comparison results in [NES.md](NES.md).
+On the PC the `--video` window then shows the 256×240 NES picture, the keyboard acts as the
+pad and the APU sound goes to `--sound`/`--wav`.
 
 ### Key state
 

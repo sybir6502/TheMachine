@@ -1,0 +1,10 @@
+[package]
+name = "maszyna-nes"
+description = "Tlumaczenie gier NES (6502) na kod 6809 Maszyny i wzorcowy emulator NES do porownan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+maszyna-core = { path = "../maszyna-core", features = ["nes"] }
+maszyna-asm = { path = "../maszyna-asm" }
