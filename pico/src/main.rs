@@ -1,6 +1,7 @@
 //! Maszyna 6809 na Raspberry Pi Pico (RP2040).
 //!
-//! * terminal: port szeregowy przez USB (na PC np. `/dev/ttyACM0`);
+//! * terminal: port szeregowy przez USB (na PC np. `/dev/ttyACM0`) i jednocześnie
+//!   UART0 na pinach GP0 (TX) / GP1 (RX), 115200 b/s 8N1, poziomy 3,3 V;
 //! * RAM Maszyny: 128 KB (8 stron po 16 KB);
 //! * napęd 0: dysk startowy z MASZYNA BASIC we flashu; zapisy (SAVE) trafiają
 //!   do 32 KB pamięci podręcznej w RAM i giną po odłączeniu zasilania;
@@ -15,6 +16,9 @@ use embedded_hal::digital::OutputPin;
 use maszyna_core::{BlockDevice, Machine, Terminal, SECTOR_SIZE};
 use panic_halt as _;
 use rp_pico::entry;
+use rp_pico::hal::fugit::RateExtU32;
+use rp_pico::hal::gpio::{FunctionUart, PullUp};
+use rp_pico::hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use rp_pico::hal::{self, pac, Clock};
 use usb_device::class_prelude::UsbBusAllocator;
 use usb_device::prelude::*;
@@ -24,6 +28,7 @@ static ROM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/monitor.bin"));
 static BASIC_DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/basic_disk.bin"));
 
 const CLOCK_HZ: u32 = 2_000_000;
+const UART_BAUD: u32 = 115_200;
 const RAM_SIZE: usize = 128 * 1024;
 /// Wielkość dysku widziana przez Maszynę (sloty SAVE 0-9 kończą się na sektorze 768).
 const DISK_SECTORS: u32 = 1024;
@@ -74,22 +79,29 @@ impl<const N: usize> Queue<N> {
     }
 }
 
-/// Terminal Maszyny: kolejki wymieniane z portem USB w pętli głównej.
-struct UsbTerminal {
+/// Terminal Maszyny: kolejki wymieniane z USB i UART w pętli głównej.
+/// Wyjście trafia na oba porty, wejście jest zbierane z obu.
+struct PicoTerminal {
     input: Queue<256>,
-    output: Queue<4096>,
+    usb_out: Queue<4096>,
+    uart_out: Queue<4096>,
 }
 
-impl Terminal for UsbTerminal {
+fn push_drop_oldest<const N: usize>(q: &mut Queue<N>, byte: u8) {
+    if !q.push(byte) {
+        // nikt nie czyta portu – najstarsze znaki przepadają
+        q.pop();
+        q.push(byte);
+    }
+}
+
+impl Terminal for PicoTerminal {
     fn poll(&mut self) -> Option<u8> {
         self.input.pop()
     }
     fn put(&mut self, byte: u8) {
-        if !self.output.push(byte) {
-            // nikt nie czyta portu – najstarsze znaki przepadają
-            self.output.pop();
-            self.output.push(byte);
-        }
+        push_drop_oldest(&mut self.usb_out, byte);
+        push_drop_oldest(&mut self.uart_out, byte);
     }
 }
 
@@ -144,6 +156,19 @@ impl BlockDevice for PicoDisk {
     }
 }
 
+/// Znaki z USB lub UART do Maszyny; Ctrl+B zgłasza NMI.
+fn feed(m: &mut Machine<'_, PicoTerminal, PicoDisk>, bytes: &[u8]) {
+    for &b in bytes {
+        match b {
+            BREAK_KEY => m.cpu.nmi(),
+            0 => {} // zakłócenia na linii
+            _ => {
+                m.sys.terminal.host.input.push(b);
+            }
+        }
+    }
+}
+
 #[entry]
 fn main() -> ! {
     let mut pac = pac::Peripherals::take().unwrap();
@@ -164,6 +189,15 @@ fn main() -> ! {
     let sio = hal::Sio::new(pac.SIO);
     let pins = rp_pico::Pins::new(pac.IO_BANK0, pac.PADS_BANK0, sio.gpio_bank0, &mut pac.RESETS);
     let mut led = pins.led.into_push_pull_output();
+
+    // UART0: GP0 = TX, GP1 = RX (podciągnięty do 3,3 V, gdy nic nie jest podłączone)
+    let uart_pins = (pins.gpio0.reconfigure::<FunctionUart, PullUp>(), pins.gpio1.reconfigure::<FunctionUart, PullUp>());
+    let uart = UartPeripheral::new(pac.UART0, uart_pins, &mut pac.RESETS)
+        .enable(
+            UartConfig::new(UART_BAUD.Hz(), DataBits::Eight, None, StopBits::One),
+            clocks.peripheral_clock.freq(),
+        )
+        .unwrap();
 
     // USB: port szeregowy (CDC)
     let bus = unsafe {
@@ -189,36 +223,34 @@ fn main() -> ! {
     let ram = unsafe { &mut *core::ptr::addr_of_mut!(RAM) };
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(CACHE) };
     let disk = PicoDisk { image: BASIC_DISK, cache, lba: [0; CACHE_SECTORS], used: 0 };
-    let term = UsbTerminal { input: Queue::new(), output: Queue::new() };
+    let term = PicoTerminal { input: Queue::new(), usb_out: Queue::new(), uart_out: Queue::new() };
     let mut m = Machine::new(ram, ROM, term, disk, CLOCK_HZ);
 
-    let mut started = false;
-    let mut start_us = 0u64;
-    let mut start_cycles = 0u64;
+    // Maszyna rusza od razu po włączeniu zasilania (konsola na UART nie ma sygnału
+    // „terminal otwarty”). Po otwarciu terminala na USB pojawia się podpowiedź.
+    let _ = led.set_high();
+    let mut start_us = timer.get_counter().ticks();
+    let mut start_cycles = m.cpu.cycles;
+    let mut usb_open = false;
     let mut buf = [0u8; 64];
     loop {
         usb.poll(&mut [&mut serial]);
 
-        // Maszyna rusza, gdy na PC otwarto terminal – wtedy widać powitanie monitora.
-        if !started {
-            if serial.dtr() {
-                started = true;
-                m.reset();
-                start_us = timer.get_counter().ticks();
-                start_cycles = m.cpu.cycles;
-                let _ = led.set_high();
+        let dtr = serial.dtr();
+        if dtr && !usb_open {
+            let q = &mut m.sys.terminal.host.usb_out;
+            while q.pop().is_some() {} // stare wyjście bez czytelnika nie ma znaczenia
+            for &b in b"\r\n[Maszyna 6809 - nacisnij Enter]\r\n" {
+                q.push(b);
             }
-            continue;
         }
+        usb_open = dtr;
 
         if let Ok(n) = serial.read(&mut buf) {
-            for &b in &buf[..n] {
-                if b == BREAK_KEY {
-                    m.cpu.nmi();
-                } else {
-                    m.sys.terminal.host.input.push(b);
-                }
-            }
+            feed(&mut m, &buf[..n]);
+        }
+        if let Ok(n) = uart.read_raw(&mut buf) {
+            feed(&mut m, &buf[..n]);
         }
 
         // tempo 2 MHz: emuluj tylko, gdy Maszyna nie wyprzedza czasu rzeczywistego
@@ -231,17 +263,27 @@ fn main() -> ! {
                 m.reset();
             }
             // nie nadrabiaj zaległości dłużej niż 50 ms (np. gdy rdzeń nie nadąża)
-            if due - m.cpu.cycles > CLOCK_HZ as u64 / 20 {
+            if due.saturating_sub(m.cpu.cycles) > CLOCK_HZ as u64 / 20 {
                 start_cycles = m.cpu.cycles;
                 start_us = timer.get_counter().ticks();
             }
         }
 
-        let out = &mut m.sys.terminal.host.output;
-        while out.len > 0 {
-            match serial.write(out.front()) {
-                Ok(n) if n > 0 => out.drop_front(n),
+        let host = &mut m.sys.terminal.host;
+        while host.usb_out.len > 0 {
+            match serial.write(host.usb_out.front()) {
+                Ok(n) if n > 0 => host.usb_out.drop_front(n),
                 _ => break,
+            }
+        }
+        while host.uart_out.len > 0 {
+            let chunk = host.uart_out.front();
+            match uart.write_raw(chunk) {
+                Ok(rest) => {
+                    let n = chunk.len() - rest.len();
+                    host.uart_out.drop_front(n);
+                }
+                Err(_) => break, // kolejka nadawcza UART pełna
             }
         }
     }
