@@ -182,6 +182,21 @@ maszyna run --disk basic --nvram station2.nvram --station 2 --net DOM
 
 Details: [docs/en/NETWORK.md](docs/en/NETWORK.md).
 
+### PS/M operating system
+
+A simple disk operating system modelled on CP/M 2.2: the `A>` prompt, 8.3 file names on
+drives A:-D:, `DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `.COM` programs loaded at `$1000` and system
+calls with the CP/M function numbers. `maszyna fs` moves files between the PC and PS/M disks:
+
+```bash
+maszyna fs format psm                    # bootable PS/M disk
+maszyna fs put psm sw/psm/hello.asm sw/psm/dump.asm  # programs -> NAME.COM
+maszyna run --disk psm                   # in the monitor: B
+```
+
+Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md). Next: PIP, STAT, BASIC with files, and a
+network disk server.
+
 ### Raspberry Pi Pico
 
 The [`pico/`](pico/README.md) directory has firmware for the Raspberry Pi Pico (RP2040):
@@ -283,10 +298,11 @@ crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed dis
 crates/maszyna-nes    NES: 6502 → 6809 translator, reference NES emulator, comparisons
 tools/                NES game download script, cross-check against TetaNES
 rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
-sw/                   sample programs
+sw/                   sample programs (sw/psm: the PS/M system and .COM programs)
 docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
 docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
 docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
+docs/en/SYSTEM.md     the PS/M operating system (CP/M-style): commands, BDOS calls, disk format
 docs/en/BASIC.md      the MASZYNA BASIC language
 docs/en/NES.md        NES games: the translator, the NES card, verification
 ```
@@ -299,7 +315,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-55 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+58 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -309,7 +325,9 @@ second, music, cleanup on exit), the spreadsheet (formulas, functions, copying w
 reference shifting, saving and loading), the settings memory, the network (several Machines
 over real UDP, duplicate station numbers, the BASIC chat), the disk library in flash memory
 (as on the Pico: creating, deleting, batched writes, a torn directory write, BASIC saving to
-it and loading after a power cycle), and breaking a program with Ctrl+B,
+it and loading after a power cycle), the PS/M operating system (built-in commands, .COM
+programs, files spanning several directory entries, random access, two drives, the PC-side
+file system), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
 
 NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
@@ -509,6 +527,21 @@ maszyna run --disk basic --nvram stacja2.nvram --station 2 --net DOM
 
 Szczegóły: [docs/SIEC.md](docs/SIEC.md).
 
+### System operacyjny PS/M
+
+Prosty system dyskowy na wzór CP/M 2.2: znak zachęty `A>`, pliki o nazwach 8.3 na dyskach
+A:-D:, polecenia `DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, programy `.COM` ładowane od `$1000`
+i wywołania systemowe o numerach z CP/M. Pliki między PC a dyskami PS/M przenosi `maszyna fs`:
+
+```bash
+maszyna fs format psm                    # dysk startowy z PS/M
+maszyna fs put psm sw/psm/hello.asm sw/psm/dump.asm  # programy -> NAZWA.COM
+maszyna run --disk psm                   # w monitorze: B
+```
+
+Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md). Dalej: PIP, STAT, BASIC z plikami i serwer
+dysków w sieci.
+
 ### Raspberry Pi Pico
 
 W katalogu [`pico/`](pico/README.md) jest firmware dla Raspberry Pi Pico (RP2040):
@@ -608,11 +641,12 @@ crates/maszyna-host   program `maszyna` dla Linuksa: terminal, dysk w pliku, CLI
 crates/maszyna-nes    NES: tłumacz 6502 → 6809, wzorcowy emulator NES, porównania
 tools/                pobieranie gier NES, porównanie z TetaNES
 rom/monitor.asm       źródło ROM (asemblowane automatycznie przy `cargo build`)
-sw/                   programy przykładowe
+sw/                   programy przykładowe (sw/psm: system PS/M i programy .COM)
 docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
 docs/SIEC.md          sieć Maszyn (wzorowana na Econecie): projekt i stan prac
+docs/SYSTEM.md        system operacyjny PS/M (na wzór CP/M): polecenia, wywołania BDOS, format dysku
 docs/NES.md           gry NES: tłumacz, karta NES, sprawdzanie zgodności
 docs/en/              angielskie wersje dokumentów
 ```
@@ -623,7 +657,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-55 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+58 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -633,7 +667,8 @@ dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deas
 z przesuwaniem odwołań, zapis i wczytanie), pamięć ustawień, sieć (kilka Maszyn przez prawdziwe
 UDP, powtórzony numer stacji, czat w BASIC-u), biblioteka dysków w pamięci flash (jak na Pico:
 tworzenie, usuwanie, grupowanie zapisów, przerwany zapis katalogu, BASIC zapisujący program
-i wczytujący go po wyłączeniu zasilania) oraz przerwanie programu Ctrl+B, wznowienie
+i wczytujący go po wyłączeniu zasilania), system PS/M (polecenia wbudowane, programy .COM,
+pliki wieloczęściowe, dostęp swobodny, dwa dyski, system plików po stronie PC) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
 
 Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle

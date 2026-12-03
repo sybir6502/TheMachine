@@ -6,6 +6,7 @@ pub mod disk;
 pub mod nesview;
 pub mod net;
 pub mod nvram;
+pub mod psm;
 pub mod term;
 pub mod video;
 

@@ -275,6 +275,12 @@ Adres `$3BA0` może się zmienić, gdy interpreter urośnie. Aktualną wolną pa
 | `sw/demo.asm` | `$1000-$1BCC` | obraz w oknie 2; obsługa IRQ (muzyka) pod wektorem `$0106` |
 | `sw/arkusz.asm` | `$1000-$2680` | komórki w oknie 1: rekordy `$4000-$72FF` (408 × 32 B), indeks `$7300-$7FFF`; obraz w oknie 2 |
 
+### System PS/M
+
+System zajmuje `$C000-$DFFF` (kod `$C000-$D7FF`, dane `$D800-$DFFF`), a programy `.COM`
+ładuje od `$1000` (do `$BFFF`). Strona bazowa `$005C-$00FF` to FCB argumentów i bufor
+`$0080`. Szczegóły: [SYSTEM.md](SYSTEM.md#3-pamięć).
+
 ## 9. Dysk
 
 Dysk to ciąg sektorów po 512 B. Znaczenie mają tylko te obszary:
@@ -289,8 +295,12 @@ Dysk to ciąg sektorów po 512 B. Znaczenie mają tylko te obszary:
 
 Dysk 1 MB (2048 sektorów) mieści wszystkie 10 slotów BASIC-a.
 
+Dysk sformatowany dla systemu PS/M ma inny układ (system w sektorach 1-31, katalog i pliki
+od sektora 32) – opis w [SYSTEM.md](SYSTEM.md#5-format-dysku).
+
 ## Zobacz też
 
 * [ARCHITEKTURA.md](ARCHITEKTURA.md) – działanie urządzeń, rozkazy dysku, rejestry dźwięku
 * [BASIC.md](BASIC.md) – język MASZYNA BASIC
+* [SYSTEM.md](SYSTEM.md) – system operacyjny PS/M
 * `sw/rom.inc` – nazwy adresów API i rejestrów do dołączania w asemblerze

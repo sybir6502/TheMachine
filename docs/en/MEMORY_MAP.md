@@ -280,6 +280,12 @@ shown by `FRE(0)` and by the message after BASIC starts.
 | `sw/demo.asm` | `$1000-$1BCC` | image in window 2; IRQ handler (music) via vector `$0106` |
 | `sw/arkusz.asm` | `$1000-$2680` | cells in window 1: records `$4000-$72FF` (408 × 32 B), index `$7300-$7FFF`; image in window 2 |
 
+### The PS/M system
+
+The system occupies `$C000-$DFFF` (code `$C000-$D7FF`, data `$D800-$DFFF`) and loads `.COM`
+programs at `$1000` (up to `$BFFF`). The base page `$005C-$00FF` holds the argument FCBs and
+the `$0080` buffer. Details: [SYSTEM.md](SYSTEM.md#3-memory).
+
 ## 9. Disk
 
 A disk is a sequence of 512-byte sectors. Only these areas have a meaning:
@@ -294,8 +300,12 @@ A disk is a sequence of 512-byte sectors. Only these areas have a meaning:
 
 A 1 MB disk (2048 sectors) holds all 10 BASIC slots.
 
+A disk formatted for PS/M has a different layout (system in sectors 1-31, directory and
+files from sector 32) – see [SYSTEM.md](SYSTEM.md#5-disk-format).
+
 ## See also
 
 * [ARCHITECTURE.md](ARCHITECTURE.md) – how the devices work, disk commands, sound registers
 * [BASIC.md](BASIC.md) – the MASZYNA BASIC language
+* [SYSTEM.md](SYSTEM.md) – the PS/M operating system
 * `sw/rom.inc` – names of API addresses and registers for inclusion in assembler programs

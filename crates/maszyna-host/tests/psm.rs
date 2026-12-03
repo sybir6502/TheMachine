@@ -1,0 +1,234 @@
+//! Testy systemu PS/M: start z dysku, polecenia CCP, programy .COM, pliki zapisane
+//! przez system sprawdzane modułem `maszyna_host::psm`.
+
+use maszyna_core::{Machine, RamDisk, StopReason};
+use maszyna_host::psm::{self, PsmFs};
+use maszyna_host::term::ScriptTerminal;
+use maszyna_host::MONITOR_ROM;
+use std::path::Path;
+
+fn com(name: &str) -> Vec<u8> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/psm").join(name);
+    let a = maszyna_asm::assemble_file(&p).unwrap_or_else(|e| panic!("{e:?}"));
+    let (lo, hi) = a.range().unwrap();
+    assert_eq!(lo, 0x1000);
+    a.image(lo, hi, 0)
+}
+
+/// Dysk PS/M z programami HELLO i DUMP.
+fn system_disk(kb: usize) -> Vec<u8> {
+    let mut img = vec![0u8; kb * 1024];
+    psm::format(&mut img, Some("System")).unwrap();
+    let mut fs = PsmFs::open(&mut img).unwrap();
+    fs.write("HELLO.COM", &com("hello.asm")).unwrap();
+    fs.write("DUMP.COM", &com("dump.asm")).unwrap();
+    img
+}
+
+/// Uruchamia Maszynę (monitor: B) z dyskiem w napędzie 0; zwraca wyjście i RAM.
+fn run(img: &mut [u8], input: &str, prefill: impl FnOnce(&mut [u8])) -> (String, Vec<u8>) {
+    let mut ram = vec![0u8; 256 * 1024];
+    prefill(&mut ram);
+    let out = {
+        let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), RamDisk { data: img }, 2_000_000);
+        let r = m.run(300_000_000);
+        let out = m.sys.terminal.host.output_text();
+        assert_eq!(r, StopReason::Exit(0), "{out}");
+        out
+    };
+    (out, ram)
+}
+
+#[test]
+fn ccp_commands_and_programs() {
+    let mut img = system_disk(1024);
+    {
+        let mut fs = PsmFs::open(&mut img).unwrap();
+        fs.write("TEKST.TXT", b"Pierwsza linia\nDruga linia\n").unwrap();
+    }
+    let input = "B
+dir
+hello
+type tekst.txt
+dump tekst.txt
+foo
+save 80 duzy.bin
+dir *.bin
+ren maly.bin=duzy.bin
+ren hello.com=dump.com
+era hello.com
+dir
+b:
+BYE
+Q
+";
+    let (out, ram) = run(&mut img, input, |ram| {
+        for (i, b) in ram[0x1100..0x6000].iter_mut().enumerate() {
+            *b = (i * 7 % 256) as u8;
+        }
+    });
+    assert!(out.contains("PS/M 1.0 dla Maszyny 6809"), "{out}");
+    assert!(out.contains("A: HELLO    COM : DUMP     COM : TEKST    TXT"), "{out}");
+    assert!(out.contains("Witaj w PS/M!"), "{out}");
+    assert!(out.contains("Pierwsza linia\r\nDruga linia\r\n"), "{out}");
+    assert!(out.contains("0000  50 69 65 72 77 73 7A 61 20 6C 69 6E 69 61 0A 44  Pierwsza linia.D"), "{out}");
+    assert!(out.contains("FOO?"), "{out}");
+    assert!(out.contains("A: DUZY     BIN\r\n"), "{out}");
+    assert!(out.contains("Plik juz istnieje"), "{out}");
+    assert!(out.contains("A: DUMP     COM : TEKST    TXT : MALY     BIN\r\n"), "{out}");
+    assert!(out.contains("Blad BDOS na B: BRAK DYSKU"), "{out}");
+
+    let fs = PsmFs::open(&mut img).unwrap();
+    let names: Vec<_> = fs.list().into_iter().map(|f| (f.name, f.records)).collect();
+    assert_eq!(names, [("DUMP.COM".to_string(), 2), ("MALY.BIN".to_string(), 160), ("TEKST.TXT".to_string(), 1)]);
+    // SAVE 80 zapisał 20 KB od $1000 (dwie części pliku)
+    assert_eq!(fs.read("MALY.BIN").unwrap(), &ram[0x1000..0x6000]);
+}
+
+/// Program testowy: zapis i odczyt swobodny, rozmiar pliku, zmiana nazwy.
+/// Wyniki kolejnych wywołań BDOS zapisuje od $3000.
+const RND_ASM: &str = r#"
+BDOS    EQU $C006
+RES     EQU $3000
+        ORG $1000
+        LDX #FCB
+        LDB #19         ; usun stary
+        JSR BDOS
+        LDX #FCB
+        LDB #22         ; utworz
+        JSR BDOS
+        STA RES
+        LDX #0
+        LDB #'A'
+        JSR WREC
+        STA RES+1
+        LDX #300        ; czesc 2
+        LDB #'C'
+        JSR WREC
+        STA RES+2
+        LDX #5
+        LDB #'B'
+        JSR WREC
+        STA RES+3
+        LDX #FCB
+        LDB #16         ; zamknij
+        JSR BDOS
+        STA RES+4
+        LDX #FCB
+        LDB #35         ; rozmiar
+        JSR BDOS
+        LDD FCB+34
+        STD RES+5
+        LDX #FCB+12     ; otworz od nowa
+        LDB #24
+CL      CLR ,X+
+        DECB
+        BNE CL
+        LDX #FCB
+        LDB #15
+        JSR BDOS
+        STA RES+7
+        LDX #BUF2
+        LDB #26
+        JSR BDOS
+        LDX #300
+        JSR RREC
+        STA RES+8
+        LDA BUF2
+        STA RES+9
+        LDX #FCB
+        LDB #20         ; sekwencyjnie: ten sam rekord 300
+        JSR BDOS
+        STA RES+10
+        LDA BUF2
+        STA RES+11
+        LDX #200        ; czesc 1 nie istnieje
+        JSR RREC
+        STA RES+12
+        LDX #7          ; za koncem czesci 0
+        JSR RREC
+        STA RES+13
+        LDX #RFCB
+        LDB #23         ; zmien nazwe
+        JSR BDOS
+        STA RES+14
+        RTS
+
+WREC    STX FCB+34
+        CLR FCB+33
+        LDX #BUF1
+        LDA #128
+W1      STB ,X+
+        DECA
+        BNE W1
+        LDX #BUF1
+        LDB #26
+        JSR BDOS
+        LDX #FCB
+        LDB #34
+        JMP BDOS
+
+RREC    STX FCB+34
+        CLR FCB+33
+        LDX #FCB
+        LDB #33
+        JMP BDOS
+
+FCB     FCB 0
+        FCC "RND     DAT"
+        FILL 0,24
+RFCB    FCB 0
+        FCC "RND     DAT"
+        FILL 0,4
+        FCB 0
+        FCC "NOWY    DAT"
+        FILL 0,8
+BUF1    RMB 128
+BUF2    RMB 128
+"#;
+
+#[test]
+fn drives_and_random_access() {
+    use maszyna_host::disk::DiskLibrary;
+    let dir = std::env::temp_dir().join(format!("maszyna-test-psm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut lib = DiskLibrary::open(&dir).unwrap();
+    let sys = lib.create("sys", 512, "").unwrap();
+    std::fs::write(&sys.path, system_disk(512)).unwrap();
+    let dane = lib.create("dane", 256, "").unwrap();
+    let mut img = std::fs::read(&dane.path).unwrap();
+    psm::format(&mut img, Some("Dane")).unwrap();
+    let rnd = maszyna_asm::assemble(RND_ASM).unwrap_or_else(|e| panic!("{e:?}"));
+    let (lo, hi) = rnd.range().unwrap();
+    PsmFs::open(&mut img).unwrap().write("RND.COM", &rnd.image(lo, hi, 0)).unwrap();
+    std::fs::write(&dane.path, &img).unwrap();
+    lib.mount(0, "sys").unwrap();
+    lib.mount(1, "dane").unwrap();
+
+    let input = "B\nB:\nDIR A:\nHELLO\nRND\nDIR\nC:\nA:\nBYE\nQ\n";
+    let mut ram = vec![0u8; 256 * 1024];
+    let out = {
+        let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, 2_000_000);
+        let r = m.run(300_000_000);
+        let out = m.sys.terminal.host.output_text();
+        assert_eq!(r, StopReason::Exit(0), "{out}");
+        out
+    };
+    assert!(out.contains("B>DIR A:\r\nA: HELLO    COM : DUMP     COM\r\n"), "{out}");
+    assert!(out.contains("B>HELLO\r\nWitaj w PS/M!"), "{out}"); // program z A:
+    assert!(out.contains("B: RND      COM : NOWY     DAT"), "{out}");
+    assert!(out.contains("Blad BDOS na C: BRAK DYSKU"), "{out}");
+    // utworz, 3 zapisy, zamknij; rozmiar 301; otworz; czytaj 300 ('C'), sekwencyjnie ten sam,
+    // brak czesci (4), za koncem (1), zmiana nazwy
+    assert_eq!(&ram[0x3000..0x300F], &[0, 0, 0, 0, 0, 0x01, 0x2D, 0, 0, b'C', 0, b'C', 4, 1, 0]);
+
+    let mut img = std::fs::read(&dane.path).unwrap();
+    let fs = PsmFs::open(&mut img).unwrap();
+    let f = fs.list().into_iter().find(|f| f.name == "NOWY.DAT").expect("NOWY.DAT");
+    assert_eq!(f.records, 301);
+    let data = fs.read("NOWY.DAT").unwrap();
+    assert!(data[..128].iter().all(|&b| b == b'A'));
+    assert!(data[5 * 128..6 * 128].iter().all(|&b| b == b'B'));
+    assert!(data[300 * 128..301 * 128].iter().all(|&b| b == b'C'));
+    let _ = std::fs::remove_dir_all(&dir);
+}

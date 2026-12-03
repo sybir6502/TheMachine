@@ -63,6 +63,18 @@ UŻYCIE:
   maszyna disk label NAZWA TEKST   ustaw etykietę dysku
       (dla poleceń disk także --lib KATALOG)
 
+  maszyna fs format DYSK [--size KB] [--label TEKST]
+                                   sformatuj dysk dla systemu PS/M (tworzy go w bibliotece, jeśli
+                                   nie istnieje; w monitorze B uruchamia system)
+  maszyna fs sys DYSK              odśwież system PS/M na dysku (pliki zostają)
+  maszyna fs ls DYSK               pliki na dysku PS/M
+  maszyna fs put DYSK PLIK... [--as NAZWA.TYP]
+                                   skopiuj pliki na dysk; PLIK.asm jest asemblowany do PLIK.COM
+  maszyna fs get DYSK NAZWA.TYP [-o PLIK]
+                                   skopiuj plik z dysku (plik tekstowy bez dopełnienia Ctrl+Z)
+  maszyna fs rm DYSK NAZWA.TYP     usuń plik
+      (DYSK: nazwa z biblioteki lub ścieżka do obrazu; także --lib KATALOG)
+
 W trakcie pracy Ctrl+B przerywa program (monitor pokazuje, gdzie stanął; C wznawia),
 a Ctrl+] kończy emulator. Polecenie H w monitorze wyświetla pomoc.";
 
@@ -73,6 +85,7 @@ fn main() -> ExitCode {
         Some("asm") => cmd_asm(&args[1..]),
         Some("mkdisk") => cmd_mkdisk(&args[1..]),
         Some("disk") => cmd_disk(&args[1..]),
+        Some("fs") => cmd_fs(&args[1..]),
         Some("nes") => cmd_nes(&args[1..]),
         _ => {
             println!("{USAGE}");
@@ -583,6 +596,110 @@ fn cmd_disk(args: &[String]) -> Result<u8, String> {
             lib.set_label(name, &text).map_err(err)?;
         }
         other => return Err(format!("nieznane polecenie disk {other}")),
+    }
+    Ok(0)
+}
+
+/// Obraz dysku dla `maszyna fs`: ścieżka do pliku albo nazwa z biblioteki.
+fn fs_disk_path(o: &Opts, what: &str, create_kb: Option<u32>) -> Result<PathBuf, String> {
+    let p = Path::new(what);
+    if p.is_file() {
+        return Ok(p.to_path_buf());
+    }
+    let mut lib = open_library(o)?;
+    match (lib.find(what), create_kb) {
+        (Ok(e), _) => Ok(e.path),
+        (Err(_), Some(kb)) => {
+            if kb == 0 || kb > MAX_DISK_KB {
+                return Err(format!("rozmiar: 1-{MAX_DISK_KB} KB"));
+            }
+            let e = lib.create(what, kb, "").map_err(|e| format!("{what}: {}", error_text(e)))?;
+            println!("utworzono dysk {} ({kb} KB): {}", e.name, e.path.display());
+            Ok(e.path)
+        }
+        (Err(e), None) => Err(format!("{what}: {}", error_text(e))),
+    }
+}
+
+fn cmd_fs(args: &[String]) -> Result<u8, String> {
+    use maszyna_host::psm::{self, PsmFs};
+    let o = Opts::parse(args, &[]);
+    o.check(&["--lib", "--size", "--label", "--as", "-o"])?;
+    let arg = |i: usize, what: &str| o.free.get(i).map(String::as_str).ok_or(format!("brak argumentu: {what}"));
+    let cmd = arg(0, "format|sys|ls|put|get|rm")?;
+    let disk = arg(1, "DYSK")?;
+    let create = if cmd == "format" { Some(o.get(&["--size"])?.map(parse_num).transpose()?.unwrap_or(1024)) } else { None };
+    let path = fs_disk_path(&o, disk, create)?;
+    let mut img = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let save = |img: &[u8]| std::fs::write(&path, img).map_err(|e| format!("{}: {e}", path.display()));
+    match cmd {
+        "format" => {
+            psm::format(&mut img, o.get(&["--label"])?)?;
+            save(&img)?;
+            let fs = PsmFs::open(&mut img)?;
+            println!("{}: PS/M, {} KB wolne, system {} B", path.display(), fs.free_kb(), psm::PSM_SYSTEM.len());
+        }
+        "sys" => {
+            PsmFs::open(&mut img)?;
+            psm::install_system(&mut img)?;
+            save(&img)?;
+            println!("{}: system PS/M odświeżony ({} B)", path.display(), psm::PSM_SYSTEM.len());
+        }
+        "ls" | "dir" => {
+            let fs = PsmFs::open(&mut img)?;
+            let files = fs.list();
+            println!("{} ({})", path.display(), fs.label());
+            for f in &files {
+                let attr = format!("{}{}", if f.read_only { " [R/O]" } else { "" }, if f.system { " [SYS]" } else { "" });
+                println!("{:<12} {:>8} B{attr}", f.name, f.records * psm::RECORD);
+            }
+            println!("plików: {}, wolne: {} KB", files.len(), fs.free_kb());
+        }
+        "put" => {
+            let files = &o.free[2..];
+            if files.is_empty() {
+                return Err("brak plików do skopiowania".into());
+            }
+            let rename = o.get(&["--as"])?;
+            if rename.is_some() && files.len() > 1 {
+                return Err("--as tylko przy jednym pliku".into());
+            }
+            let mut fs = PsmFs::open(&mut img)?;
+            for f in files {
+                let p = Path::new(f);
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("PLIK");
+                let (data, name) = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("asm")) {
+                    let a = assemble(p)?;
+                    let (lo, hi) = a.range().ok_or("program nie zawiera kodu")?;
+                    if lo != 0x1000 {
+                        return Err(format!("{f}: program .COM musi zaczynać się od $1000 (ORG $1000), a zaczyna się od ${lo:04X}"));
+                    }
+                    (a.image(lo, hi, 0), format!("{stem}.COM"))
+                } else {
+                    let d = std::fs::read(p).map_err(|e| format!("{f}: {e}"))?;
+                    (d, p.file_name().and_then(|s| s.to_str()).unwrap_or("PLIK").to_string())
+                };
+                let name = rename.map(str::to_string).unwrap_or(name);
+                fs.write(&name, &data).map_err(|e| format!("{f}: {e}"))?;
+                println!("{f} -> {} ({} B)", name.to_ascii_uppercase(), data.len());
+            }
+            save(&img)?;
+        }
+        "get" => {
+            let name = arg(2, "NAZWA.TYP")?;
+            let fs = PsmFs::open(&mut img)?;
+            let data = psm::trim_text(fs.read(name)?);
+            let out = o.get(&["-o"])?.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(name.to_ascii_lowercase()));
+            std::fs::write(&out, &data).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("{} -> {} ({} B)", name.to_ascii_uppercase(), out.display(), data.len());
+        }
+        "rm" | "era" => {
+            let name = arg(2, "NAZWA.TYP")?;
+            PsmFs::open(&mut img)?.delete(name)?;
+            save(&img)?;
+            println!("usunięto {}", name.to_ascii_uppercase());
+        }
+        other => return Err(format!("nieznane polecenie fs {other}")),
     }
     Ok(0)
 }
