@@ -189,17 +189,18 @@ drives A:-D:, `DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `.COM` programs loaded at `$1
 calls with the CP/M function numbers. Programs: `STAT` (free space, file attributes, the disk
 library), `PIP` (copying), `FORMAT` (new bootable disks) and `BASIC` saving programs to files.
 Network drives: `SERWER.COM` on station 254 shares its library disks, and `NET E: 254 DANE`
-mounts one as drive E: or F: on another Machine (many read, one writes).
+mounts one as drive E: or F: on another Machine (many read, one writes). `BAZA` is a
+database modelled on dBASE IV that keeps its data in real `.DBF` files.
 `maszyna fs` moves files between the PC and PS/M disks:
 
 ```bash
 maszyna fs format psm                    # bootable PS/M disk
 maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
-maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm sw/baza/baza.asm
 maszyna run --disk psm                   # in the monitor: B
 ```
 
-Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md).
+Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md), the database: [docs/en/BAZA.md](docs/en/BAZA.md).
 
 ### Raspberry Pi Pico
 
@@ -302,12 +303,13 @@ crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed dis
 crates/maszyna-nes    NES: 6502 → 6809 translator, reference NES emulator, comparisons
 tools/                NES game download script, cross-check against TetaNES
 rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
-sw/                   sample programs (sw/psm: the PS/M system and .COM programs)
+sw/                   sample programs (sw/psm: the PS/M system and .COM programs, sw/baza: the database)
 docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
 docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
 docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
 docs/en/SYSTEM.md     the PS/M operating system (CP/M-style): commands, BDOS calls, disk format
 docs/en/BASIC.md      the MASZYNA BASIC language
+docs/en/BAZA.md       BAZA, the dBASE-style database for PS/M (.DBF files)
 docs/en/NES.md        NES games: the translator, the NES card, verification
 ```
 
@@ -319,7 +321,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-61 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+66 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -332,7 +334,9 @@ over real UDP, duplicate station numbers, the BASIC chat), the disk library in f
 it and loading after a power cycle), the PS/M operating system (built-in commands, .COM
 programs, files spanning several directory entries, random access, two drives, the PC-side
 file system, BASIC saving to files, STAT, PIP and FORMAT on the disk library, a disk server with two
-clients over UDP), and breaking a program with Ctrl+B,
+clients over UDP), the BAZA database (expressions and BCD arithmetic, CREATE/APPEND/LIST/
+REPLACE/LOCATE/PACK, .DBF files checked on the PC side and PC-made files read, a file of
+several extents, compacting the string heap), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
 
 NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
@@ -540,16 +544,17 @@ i wywołania systemowe o numerach z CP/M. Programy: `STAT` (wolne miejsce, atryb
 biblioteka dysków), `PIP` (kopiowanie), `FORMAT` (nowe dyski startowe) i `BASIC` zapisujący
 programy do plików. Dyski sieciowe: `SERWER.COM` na stacji 254 udostępnia dyski ze swojej
 biblioteki, a `NET E: 254 DANE` podłącza jeden z nich jako napęd E: lub F: innej Maszyny
-(wielu czyta, jeden pisze). Pliki między PC a dyskami PS/M przenosi `maszyna fs`:
+(wielu czyta, jeden pisze). `BAZA` to baza danych wzorowana na dBASE IV, trzymająca dane
+w prawdziwych plikach `.DBF`. Pliki między PC a dyskami PS/M przenosi `maszyna fs`:
 
 ```bash
 maszyna fs format psm                    # dysk startowy z PS/M
 maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
-maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm sw/baza/baza.asm
 maszyna run --disk psm                   # w monitorze: B
 ```
 
-Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md).
+Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md), baza danych: [docs/BAZA.md](docs/BAZA.md).
 
 ### Raspberry Pi Pico
 
@@ -650,10 +655,11 @@ crates/maszyna-host   program `maszyna` dla Linuksa: terminal, dysk w pliku, CLI
 crates/maszyna-nes    NES: tłumacz 6502 → 6809, wzorcowy emulator NES, porównania
 tools/                pobieranie gier NES, porównanie z TetaNES
 rom/monitor.asm       źródło ROM (asemblowane automatycznie przy `cargo build`)
-sw/                   programy przykładowe (sw/psm: system PS/M i programy .COM)
+sw/                   programy przykładowe (sw/psm: system PS/M i programy .COM, sw/baza: baza danych)
 docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, programy, dysk
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
+docs/BAZA.md          BAZA – baza danych dla PS/M na wzór dBASE (pliki .DBF)
 docs/SIEC.md          sieć Maszyn (wzorowana na Econecie): projekt i stan prac
 docs/SYSTEM.md        system operacyjny PS/M (na wzór CP/M): polecenia, wywołania BDOS, format dysku
 docs/NES.md           gry NES: tłumacz, karta NES, sprawdzanie zgodności
@@ -666,7 +672,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-61 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+66 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -679,7 +685,9 @@ tworzenie, usuwanie, grupowanie zapisów, przerwany zapis katalogu, BASIC zapisu
 i wczytujący go po wyłączeniu zasilania), system PS/M (polecenia wbudowane, programy .COM,
 pliki wieloczęściowe, dostęp swobodny, dwa dyski, system plików po stronie PC, BASIC
 zapisujący do plików, STAT, PIP i FORMAT na bibliotece dysków, serwer dysków z dwoma
-klientami przez UDP) oraz przerwanie programu Ctrl+B, wznowienie
+klientami przez UDP), baza danych BAZA (wyrażenia i arytmetyka BCD, CREATE/APPEND/LIST/
+REPLACE/LOCATE/PACK, pliki .DBF sprawdzane po stronie PC i pliki z PC czytane przez BAZA,
+plik wieloczęściowy, upakowanie sterty napisów) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
 
 Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle

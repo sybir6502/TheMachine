@@ -116,6 +116,9 @@ pytanie `(T/N)?` zatwierdza się Enterem.
 `LOAD "GRA"` (plik `GRA.BAS`), `FILES`, `KILL "GRA"`; `BYE` wraca do `A>`
 (zob. [BASIC.md](BASIC.md#pod-systemem-psm)).
 
+**BAZA** – baza danych wzorowana na dBASE IV, na plikach `.DBF` (`maszyna fs put psm
+sw/baza/baza.asm`); opis w [BAZA.md](BAZA.md).
+
 ## 3. Pamięć
 
 | adresy | zawartość |
@@ -174,6 +177,7 @@ Stałe adresy: `$C000` zimny start, `$C003` gorący start (`WBOOT`), `$C006` `BD
 | 152 | analiza nazwy pliku (jak w CP/M 3) | X = [adres tekstu][adres FCB] | FCB wypełniony, D = adres za nazwą |
 | 200 | dysk sieciowy (PS/M) | X = [dysk 4-5][stacja serwera, 0 = odłącz][b0 = zapis][nazwa 16 B][4 B na odpowiedź] | A = stan serwera (0 dobrze), `$FE` sieć nie odpowiada, `$FF` zły dysk; odpowiedź serwera w ostatnich 4 B |
 | 201 | tablica dysków sieciowych (PS/M) | – | D = adres: 2 wpisy po 20 B: [stacja][dysk][zapis][nazwa 16 B][zapas] |
+| 202 | przerwanie (PS/M) | – | A = `$FF`, gdy czeka Esc lub Ctrl+C (znak zostaje zabrany); inne wpisane znaki zostają dla funkcji 1/10 |
 
 Różnice wobec CP/M: liczby 16-bitowe zapisywane są od starszego bajtu (jak w 6809), także
 numer rekordu swobodnego (bajt 33 = najstarszy, 34-35 = numer); funkcje 17/18 kopiują do DMA

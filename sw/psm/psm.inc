@@ -59,3 +59,8 @@ FCBSIZE EQU 36
 ; funkcje z CP/M 3
 F_FREE  EQU 46          ; wolne miejsce na dysku A: DMA = [wolne rekordy 3 B][blokow 2 B], D = wolne KB
 F_PARSE EQU 152         ; nazwa pliku: X -> [adres tekstu][adres FCB]; D = adres za nazwa
+
+; funkcje PS/M
+F_NET   EQU 200         ; dysk sieciowy: X -> [dysk 4-5][stacja][b0 zapis][nazwa 16][odpowiedz 4]
+F_NETT  EQU 201         ; D = adres tablicy dyskow sieciowych
+C_BRK   EQU 202         ; A=$FF, gdy wcisnieto Esc lub Ctrl+C (inne znaki zostaja)

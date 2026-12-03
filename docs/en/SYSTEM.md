@@ -121,6 +121,9 @@ The system is copied from memory, so every formatted disk is bootable. The answe
 `LOAD "GAME"` (file `GAME.BAS`), `FILES`, `KILL "GAME"`; `BYE` returns to `A>`
 (see [BASIC.md](BASIC.md#under-psm)).
 
+**BAZA** – a database modelled on dBASE IV, using `.DBF` files (`maszyna fs put psm
+sw/baza/baza.asm`); see [BAZA.md](BAZA.md).
+
 ## 3. Memory
 
 | addresses | contents |
@@ -179,6 +182,7 @@ Fixed addresses: `$C000` cold start, `$C003` warm start (`WBOOT`), `$C006` `BDOS
 | 152 | parse a file name (as in CP/M 3) | X = [text address][FCB address] | FCB filled in, D = address after the name |
 | 200 | network drive (PS/M) | X = [drive 4-5][server station, 0 = unmount][b0 = write][name 16 B][4 B for the reply] | A = server status (0 ok), `$FE` network does not answer, `$FF` bad drive; the server's reply in the last 4 B |
 | 201 | network drive table (PS/M) | – | D = address: 2 entries of 20 B: [station][disk][write][name 16 B][spare] |
+| 202 | break check (PS/M) | – | A = `$FF` when Esc or Ctrl+C is waiting (the key is consumed); other typed-ahead keys stay for functions 1/10 |
 
 Differences from CP/M: 16-bit numbers are stored high byte first (as on the 6809), including
 the random record number (byte 33 = highest, 34-35 = number); functions 17/18 copy one entry

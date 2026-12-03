@@ -9,8 +9,6 @@
         INCLUDE "psm.inc"
         INCLUDE "../rom.inc"
 
-F_NET   EQU 200         ; dysk sieciowy
-F_NETT  EQU 201         ; adres tablicy dyskow sieciowych
 NESIZE  EQU 20
 
         ORG TPA

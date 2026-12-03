@@ -152,8 +152,12 @@ BDX2    CMPB #200
         JSR F200
         PULS Y,U,PC
 BDX3    CMPB #201
-        BNE BDBAD
+        BNE BDX4
         LDD #NETTAB
+        PULS Y,U,PC
+BDX4    CMPB #202
+        BNE BDBAD
+        JSR F202
         PULS Y,U,PC
 
 FNTAB   FDB WARMB,F1,F2,FNONE,FNONE,FNONE,F6,FNONE      ; 0-7
@@ -227,6 +231,22 @@ F9A     LDA ,X+
         BRA F9A
 
 F11     BRA KSTAT
+
+; funkcja 202: przerwanie? A=$FF, gdy czeka Esc lub Ctrl+C (zjada go);
+; inne znaki zostaja w zapasie dla nastepnego odczytu
+F202    BSR KSTAT
+        TSTA
+        BEQ F202N
+        LDA KCHAR
+        CMPA #27
+        BEQ F202Y
+        CMPA #3
+        BNE F202N
+F202Y   CLR KFULL
+        LDA #$FF
+        RTS
+F202N   CLRA
+        RTS
 
 F12     LDA #$10
         CLRB
