@@ -4,12 +4,12 @@
 ;  FORMAT d:              formatuje dysk w napedzie d: (etykieta zostaje)
 ;  FORMAT d: NAZWA [KB]   tworzy dysk NAZWA w bibliotece (domyslnie 1024 KB),
 ;                         podlacza go do napedu d: i formatuje
-;  Na dysk trafia system z pamieci ($C000-$D7FF), wiec kazdy dysk jest startowy.
+;  Na dysk trafia system z pamieci ($C000-$D3FF), wiec kazdy dysk jest startowy.
         INCLUDE "psm.inc"
         INCLUDE "../rom.inc"
 
 DSTART  EQU 32          ; pierwszy sektor blokow
-NSYS    EQU 12          ; sektory systemu ($C000-$D7FF)
+NSYS    EQU 10          ; sektory systemu ($C000-$D3FF)
 MAXBLK  EQU 2048
 
         ORG TPA

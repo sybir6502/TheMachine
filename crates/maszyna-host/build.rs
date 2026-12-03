@@ -26,7 +26,7 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("monitor.bin");
     std::fs::write(out, image).unwrap();
 
-    // system PS/M: kod $C000-$D7FF (dane systemu od $D800)
+    // system PS/M: kod $C000-$D3FF (dane systemu od $D400)
     for f in ["sw/psm/psm.asm", "sw/psm/psm.inc", "sw/rom.inc"] {
         println!("cargo:rerun-if-changed={}", root.join(f).display());
     }
@@ -40,8 +40,8 @@ fn main() {
         }
     };
     let (lo, hi) = psm.range().unwrap();
-    if lo != 0xC000 || hi >= 0xD800 {
-        panic!("kod PS/M poza obszarem $C000-$D7FF (${lo:04X}-${hi:04X})");
+    if lo != 0xC000 || hi >= 0xD400 {
+        panic!("kod PS/M poza obszarem $C000-$D3FF (${lo:04X}-${hi:04X})");
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("psm.bin");
     std::fs::write(out, psm.image(lo, hi, 0)).unwrap();

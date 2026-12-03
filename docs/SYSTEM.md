@@ -4,8 +4,8 @@
 
 PS/M („Program Sterujący dla Mikrokomputerów”) to prosty system dyskowy na wzór CP/M 2.2:
 wiersz poleceń `A>`, pliki o nazwach 8.3 na dyskach A:-D:, programy `.COM` i wywołania
-systemowe o tych samych numerach co w CP/M. Później dojdą dyski sieciowe z serwera
-sektorów (Maszyna nr 254).
+systemowe o tych samych numerach co w CP/M. Dyski E: i F: mogą pochodzić z serwera
+sektorów w sieci (Maszyna nr 254).
 
 Postęp:
 
@@ -13,7 +13,7 @@ Postęp:
 |---|---|---|
 | 1 | format dysku, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), programy `.COM`, `maszyna fs` na PC | **gotowe** |
 | 2 | programy: `STAT` (wolne miejsce, biblioteka dysków), `PIP` (kopiowanie), `FORMAT`, `BASIC.COM` z zapisem do plików | **gotowe** |
-| 3 | sieć: `SERWER.COM` (serwer sektorów), dyski sieciowe E:-H:, polecenie `NET` | planowany |
+| 3 | sieć: `SERWER.COM` (serwer sektorów), dyski sieciowe E:, F:, polecenie `NET` | **gotowe** |
 | 4 | Pico: dysk systemowy w bibliotece we flashu | planowany |
 
 ## 1. Szybki start (PC)
@@ -58,7 +58,7 @@ Pliki między PC a dyskiem przenosi `maszyna fs`:
 
 | polecenie | działanie |
 |---|---|
-| `B:` | zmiana bieżącego dysku (A:-D: = napędy 0-3) |
+| `B:` | zmiana bieżącego dysku (A:-D: = napędy 0-3, E:, F: – dyski sieciowe) |
 | `DIR [d:][wzorzec]` | lista plików, np. `DIR *.COM`, `DIR B:` |
 | `TYPE plik` | wyświetla plik tekstowy (Ctrl+C lub Esc przerywa) |
 | `ERA wzorzec` | usuwa pliki (`ERA *.*` pyta o zgodę) |
@@ -123,8 +123,8 @@ pytanie `(T/N)?` zatwierdza się Enterem.
 | `$0000-$00FF` | strona bazowa: `$005C` FCB 1, `$006C` FCB 2, `$0080` argumenty i domyślny bufor DMA |
 | `$0100-$07FF` | jak w monitorze (wektory, zmienne, stos od `$0800` w dół) |
 | `$1000-$BFFF` | **programy (TPA), 44 KB** – plik `.COM` ładowany od `$1000` |
-| `$C000-$D7FF` | kod systemu: CCP, BDOS, BIOS (zajęte ok. 3,6 KB z 6 KB) |
-| `$D800-$DFFF` | dane systemu: mapy zajętości dysków, bufor sektora, zmienne |
+| `$C000-$D3FF` | kod systemu: CCP, BDOS, BIOS (zajęte ok. 4,3 KB z 5 KB) |
+| `$D400-$DFFF` | dane systemu: mapy zajętości dysków A:-F:, bufor sektora, bufor sieci, zmienne |
 | `$E000-$FFFF` | ROM monitora i I/O (system korzysta z API ROM-u) |
 
 Okno 3 MMU (`$C000`) musi pokazywać stronę 3 – tam jest system. Gorący start przywraca
@@ -152,7 +152,7 @@ Stałe adresy: `$C000` zimny start, `$C003` gorący start (`WBOOT`), `$C006` `BD
 | 11 | czy jest znak | – | A = `$FF` tak, 0 nie |
 | 12 | wersja | – | A = `$10` (1.0) |
 | 13 | zeruj dyski | – | DMA = `$0080`, katalogi czytane od nowa |
-| 14 | wybierz dysk | A = 0-3 | – |
+| 14 | wybierz dysk | A = 0-5 | – |
 | 15 | otwórz plik | X = FCB | A = 0 jest, `$FF` brak |
 | 16 | zamknij plik | X = FCB | A = 0 / `$FF` |
 | 17 | szukaj pierwszego | X = FCB (wzorzec; `?` w bajcie 12 = wszystkie części) | A = 0 i wpis katalogu (32 B) w DMA, `$FF` brak |
@@ -163,27 +163,29 @@ Stałe adresy: `$C000` zimny start, `$C003` gorący start (`WBOOT`), `$C006` `BD
 | 22 | utwórz plik | X = FCB | A = 0, `$FF` katalog pełny |
 | 23 | zmień nazwę | X = FCB, nowa nazwa w bajtach 17-27 | A = 0 / `$FF` |
 | 24 | zalogowane dyski | – | D = maska bitowa |
-| 25 | bieżący dysk | – | A = 0-3 |
+| 25 | bieżący dysk | – | A = 0-5 |
 | 26 | adres DMA | X = adres | – |
 | 30 | atrybuty | X = FCB (bit 7 bajtów 9, 10) | A = 0 / `$FF` |
 | 33 | czytaj rekord swobodnie | X = FCB, numer w bajtach 33-35 | A = 0, 1 brak danych, 4 brak części pliku, 6 poza zakresem |
 | 34 | zapisz rekord swobodnie | jak 33 | A = 0, 2 dysk pełny, 6 |
 | 35 | rozmiar pliku | X = FCB | numer rekordu za końcem w bajtach 33-35 |
 | 36 | numer rekordu bieżącego | X = FCB | bajty 33-35 |
-| 46 | wolne miejsce (jak w CP/M 3) | A = dysk 0-3 | D = wolne KB; w DMA: wolne rekordy (3 B), liczba bloków (2 B) |
+| 46 | wolne miejsce (jak w CP/M 3) | A = dysk 0-5 | D = wolne KB; w DMA: wolne rekordy (3 B), liczba bloków (2 B) |
 | 152 | analiza nazwy pliku (jak w CP/M 3) | X = [adres tekstu][adres FCB] | FCB wypełniony, D = adres za nazwą |
+| 200 | dysk sieciowy (PS/M) | X = [dysk 4-5][stacja serwera, 0 = odłącz][b0 = zapis][nazwa 16 B][4 B na odpowiedź] | A = stan serwera (0 dobrze), `$FE` sieć nie odpowiada, `$FF` zły dysk; odpowiedź serwera w ostatnich 4 B |
+| 201 | tablica dysków sieciowych (PS/M) | – | D = adres: 2 wpisy po 20 B: [stacja][dysk][zapis][nazwa 16 B][zapas] |
 
 Różnice wobec CP/M: liczby 16-bitowe zapisywane są od starszego bajtu (jak w 6809), także
 numer rekordu swobodnego (bajt 33 = najstarszy, 34-35 = numer); funkcje 17/18 kopiują do DMA
 jeden wpis (32 B), a nie cały sektor katalogu.
 
-**FCB** (36 B, jak w CP/M): 0 dysk (0 = bieżący, 1-4 = A-D), 1-8 nazwa, 9-11 typ (spacje
+**FCB** (36 B, jak w CP/M): 0 dysk (0 = bieżący, 1-6 = A-F), 1-8 nazwa, 9-11 typ (spacje
 na końcu), 12 numer części (EX), 13 S1 (bit 7 – zmieniony; ustawia system), 14 S2, 15 liczba
 rekordów w części (RC), 16-31 numery bloków, 32 bieżący rekord (CR), 33-35 rekord swobodny.
 Rekord ma 128 B.
 
 **Błędy dysku** system zgłasza sam: `Blad BDOS na B: ZLY SEKTOR` (także `BRAK DYSKU`,
-`NIE SFORMATOWANY`, `TYLKO DO ODCZYTU`) i wraca do wiersza poleceń.
+`NIE SFORMATOWANY`, `TYLKO DO ODCZYTU`, `SIEC NIE ODPOWIADA`) i wraca do wiersza poleceń.
 
 ## 5. Format dysku
 
@@ -192,7 +194,7 @@ Sektor 512 B, **blok 2 KB** (4 sektory).
 | sektory | zawartość |
 |---|---|
 | 0 | nagłówek startowy (`M9`, adres ładowania i startu `$C000`, liczba sektorów systemu), etykieta `$10-$2F`, parametry PS/M od `$30` |
-| 1-31 | system (obecnie 8 sektorów, ok. 3,6 KB; ładowany przez polecenie `B` monitora) |
+| 1-31 | system (obecnie 9 sektorów, ok. 4,3 KB; ładowany przez polecenie `B` monitora) |
 | 32- | bloki: blok *n* = sektory 32+4*n* .. 35+4*n* |
 
 Parametry w sektorze 0: `$30-$33` = `PSM1`, `$34-$35` = pierwszy sektor bloków (32),
@@ -211,9 +213,71 @@ Parametry w sektorze 0: `$30-$33` = `PSM1`, `$34-$35` = pierwszy sektor bloków 
 Jedna część (wpis) obejmuje 16 KB pliku. Dysk może mieć do 2048 bloków (4 MB).
 Mapę zajętości bloków system buduje przy pierwszym dostępie do dysku.
 
-## 6. Sieć: serwer sektorów (etap 3, projekt)
+## 6. Sieć: serwer sektorów
 
-Serwer to Maszyna nr 254 z programem `SERWER.COM`. Udostępnia dyski ze swojej biblioteki
-na porcie 128. Klient podłącza cały dysk: `NET E: 254 DANE` – od tej chwili BIOS zamienia
-odczyt i zapis sektorów dysku E: na zapytania do serwera. Zasada „wielu czyta, jeden pisze”:
-serwer odmawia drugiej stacji podłączenia z zapisem. Szczegóły protokołu powstaną w etapie 3.
+Dyski można udostępniać innym Maszynom. **Serwer** to Maszyna (umownie nr 254) z programem
+`SERWER.COM`; **klient** podłącza cały dysk z biblioteki serwera jako swój napęd **E:** lub
+**F:** i używa go jak lokalnego (`DIR`, `TYPE`, `PIP`, uruchamianie programów, BASIC).
+BIOS klienta zamienia odczyt i zapis sektorów na zapytania do serwera.
+
+Zasada **„wielu czyta, jeden pisze”**: pierwsza stacja, która podłączy dysk z zapisem, może
+na nim pisać; pozostałe dostają go tylko do odczytu, dopóki ona go nie odłączy. Dysk A:
+serwera (systemowy) jest zawsze tylko do odczytu.
+
+Przygotowanie (każda Maszyna ma numer stacji i tę samą nazwę sieci, zob. [SIEC.md](SIEC.md)):
+
+```bash
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
+maszyna run --disk psm --nvram serwer.nvram --station 254 --net DOM   # serwer
+maszyna run --disk psm2 --nvram st1.nvram --station 1 --net DOM       # klient
+```
+
+```text
+A>SERWER                                    (na serwerze)
+Serwer dyskow PS/M: stacja 254, port 128. Esc konczy.
+Stacja 1: DANE w B: zapis
+
+A>NET E: 254 DANE                           (na kliencie)
+E: DANE na stacji 254, zapis
+A>E:
+E>DIR
+```
+
+**SERWER** udostępnia dyski ze swojej biblioteki: dysk, który już jest w którymś napędzie
+serwera, udostępnia z tego napędu, a inny podłącza do wolnego napędu B:-D: (więc naraz
+najwyżej 3 dyski plus A:). Każde podłączenie i odłączenie wypisuje na ekranie. Esc albo
+Ctrl+C kończy pracę serwera.
+
+**NET** na kliencie:
+
+| polecenie | działanie |
+|---|---|
+| `NET` | lista dysków sieciowych |
+| `NET E: 254 DANE` | podłącza dysk `DANE` ze stacji 254 jako E: – z zapisem, jeśli nikt inny nie pisze, inaczej tylko do odczytu (z informacją, która stacja pisze) |
+| `NET E: 254 DANE R` | tylko do odczytu |
+| `NET E:` | odłącza dysk (serwer zwalnia prawo zapisu) |
+
+Gdy serwer przestanie odpowiadać, operacja na dysku sieciowym kończy się komunikatem
+`Blad BDOS na E: SIEC NIE ODPOWIADA` (sieć nie odpowiada) i powrotem do `A>`. Zapis na dysk
+podłączony tylko do odczytu daje `TYLKO DO ODCZYTU`.
+
+### Protokół
+
+Zapytania idą na port 128 serwera, odpowiedzi na port 130 klienta (pakiety z potwierdzeniem,
+do 512 B danych – zob. [SIEC.md](SIEC.md#2-pakiet-w-sieci-udp-port-6809--gotowe)). Klient
+czeka na odpowiedź kilka sekund.
+
+| zapytanie | dane | odpowiedź |
+|---|---|---|
+| podłącz | `'M'`, b0 = zapis, nazwa (16 B, zera na końcu) | stan, numer dysku u serwera, zapis 0/1, stacja pisząca |
+| odłącz | `'U'`, numer dysku | stan |
+| czytaj | `'R'`, numer dysku, sektor (2 B) | 512 B danych sektora albo 1 B stanu |
+| zapisz | `'W'`, numer dysku, sektor (2 B), połowa 0/1, 256 B danych | stan |
+
+Sektor 512 B zapisuje się dwoma zapytaniami (pakiet mieści najwyżej 512 B danych), serwer
+za każdym razem czyta sektor, wymienia połowę i zapisuje. Stan: 0 dobrze, 1 nie ma dysku,
+2 brak wolnego napędu, 3 dysk zajęty, 4 złe zapytanie, 5 błąd dysku, 6 tylko do odczytu.
+Numer dysku to numer napędu serwera (0-3).
+
+Klient może też sam wywołać system: funkcja 200 (podłącz/odłącz) i 201 (tablica dysków
+sieciowych) – zob. tabela BDOS.

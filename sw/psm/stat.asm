@@ -285,7 +285,7 @@ AD2     LSR MASK
         JSR DFREE
 AD3     INC DCNT
         LDA DCNT
-        CMPA #4
+        CMPA #6
         BLO AD2
         RTS
 

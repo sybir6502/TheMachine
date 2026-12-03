@@ -277,7 +277,7 @@ Adres `$3BA0` może się zmienić, gdy interpreter urośnie. Aktualną wolną pa
 
 ### System PS/M
 
-System zajmuje `$C000-$DFFF` (kod `$C000-$D7FF`, dane `$D800-$DFFF`), a programy `.COM`
+System zajmuje `$C000-$DFFF` (kod `$C000-$D3FF`, dane `$D400-$DFFF`), a programy `.COM`
 ładuje od `$1000` (do `$BFFF`). Strona bazowa `$005C-$00FF` to FCB argumentów i bufor
 `$0080`. Szczegóły: [SYSTEM.md](SYSTEM.md#3-pamięć).
 

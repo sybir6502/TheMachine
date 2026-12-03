@@ -13,7 +13,7 @@ Stan prac:
 |---|---|---|
 | 1 | pamięć ustawień, numer stacji i nazwa sieci, polecenie `N` | **gotowe** |
 | 2 | kontroler sieci, transport UDP, ogłoszenia, potwierdzenia, polecenia BASIC-a, program `czat.bas` | **gotowe** |
-| 3 | serwer plików: program SERWER, dysk sieciowy u klienta | planowane |
+| 3 | serwer dysków: `SERWER.COM` i dyski sieciowe E:, F: w systemie PS/M ([SYSTEM.md](SYSTEM.md#6-sieć-serwer-sektorów)) | **gotowe** |
 | 4 | operacje bezpośrednie z zatwierdzaniem | planowane |
 | 5 | dalsze polecenia sieciowe w BASIC-u (np. dyski sieciowe) | planowane |
 | 6 | Pico 2 W: ten sam protokół przez Wi-Fi | gdy będzie sprzęt |
@@ -177,7 +177,8 @@ pełna, odbiorca nie potwierdza pakietu, więc nadawca go powtórzy. Powtórzony
 Reset Maszyny zamyka porty i opróżnia skrzynkę.
 
 Umowa co do portów: 1-127 dla programów użytkownika (czat używa portu 1),
-od 128 usługi systemowe: 128 – serwer plików, 129 – operacje bezpośrednie.
+od 128 usługi systemowe: 128 – serwer plików, 129 – operacje bezpośrednie,
+130 – odpowiedzi serwera dysków dla klienta PS/M.
 
 Przykład w asemblerze (stałe z `sw/rom.inc`): wysłanie 6 bajtów spod `$2000` do stacji 2,
 port 7.
@@ -202,25 +203,21 @@ Polecenia `STATION`, `STATIONS`, `NETOPEN`, `NETCLOSE`, `NETSEND` oraz funkcje `
 `NET$` i `INKEY$` opisuje [BASIC.md](BASIC.md#sieć). Program `sw/czat.bas` to czat:
 wiadomości od innych pojawiają się w trakcie pisania własnej.
 
-## 4. Serwer plików: dysk sieciowy
+## 4. Serwer dysków – gotowe (w systemie PS/M)
 
-**Serwer** to Maszyna (stacja 254) z programem **SERWER** w asemblerze:
+**Serwer** to Maszyna (stacja 254) z programem `SERWER.COM` pod systemem PS/M. Udostępnia
+dyski ze swojej biblioteki, obsługuje prośby „podłącz” (tylko odczyt albo z zapisem),
+„odłącz”, „czytaj sektor” i „zapisz sektor”, pilnuje zasady **„wielu czyta, jeden pisze”**
+(druga stacja dostaje dysk tylko do odczytu i dowiaduje się, która stacja pisze) i wypisuje
+dziennik podłączeń.
 
-* udostępnia dyski ze swojej biblioteki;
-* obsługuje prośby: lista dysków, podłącz (tylko odczyt albo z zapisem), odłącz,
-  czytaj sektor, zapisz sektor;
-* pilnuje zasady **„wielu czyta, jeden pisze”**: drugą prośbę o zapis odrzuca z powodem
-  „dysk zajęty do zapisu przez stację 7”;
-* na ekranie pokazuje dziennik: kto jest podłączony i kto co czyta lub zapisuje.
+**Klient** pod PS/M podłącza dysk serwera jako napęd E: lub F: poleceniem
+`NET E: 254 DANE`; BIOS systemu zamienia odczyt i zapis sektorów na prośby do serwera.
+Wszystkie programy PS/M (`DIR`, `PIP`, `STAT`, `BASIC.COM`…) działają więc na dysku
+sieciowym bez zmian. Opis i protokół: [SYSTEM.md](SYSTEM.md#6-sieć-serwer-sektorów).
 
-**Klient** podłącza dysk serwera jako swój napęd, np. „napęd 2 = dysk DANE ze stacji 254”.
-Robi to kontroler dysku: zwykłe rozkazy sektorowe na takim napędzie zamienia na prośby
-do serwera. Dzięki temu monitor, BASIC, gra i arkusz działają przez sieć bez zmian:
-`B` startuje program z serwera, a `SAVE`/`LOAD` i zapis arkusza trafiają na serwer.
-
-Potrzebna jest mała zmiana w ROM: procedury czytania i zapisu sektora (`DREAD`, `DWRITE`)
-muszą zaczekać, aż dysk przestanie być „zajęty”. Dziś zakładają, że operacja kończy się
-natychmiast. W ROM zostało na to 44 bajty.
+Dysk sieciowy poza PS/M (w monitorze i w BASIC-u uruchomionym z ROM-u) wymagałby obsługi
+w kontrolerze dysku i zmiany procedur `DREAD`/`DWRITE` w ROM-ie – to zostaje na etap 5.
 
 ## 5. Operacje bezpośrednie z zatwierdzaniem
 

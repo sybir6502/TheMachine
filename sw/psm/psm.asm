@@ -11,7 +11,9 @@
 ;    sektory 1-31 system (ladowany pod $C000 poleceniem B monitora)
 ;    sektor 32-   bloki; bloki 0-1 = katalog (128 wpisow po 32 B)
 ;
-;  Pamiec: kod $C000-$D7FF, dane $D800-$DFFF, programy $1000-$BFFF.
+;  Dyski: A:-D: napedy 0-3 Maszyny, E:-F: dyski sieciowe (serwer sektorow).
+;
+;  Pamiec: kod $C000-$D3FF, dane $D400-$DFFF, programy $1000-$BFFF.
 ; =====================================================================
         INCLUDE "../rom.inc"
         INCLUDE "psm.inc"
@@ -19,6 +21,10 @@
 DSTART  EQU 32          ; pierwszy sektor blokow
 NDIR    EQU 128         ; wpisow katalogu
 MAXBLK  EQU 2048        ; najwiecej blokow na dysku
+NDRV    EQU 6           ; dyski A-F (E, F - sieciowe)
+NPORTS  EQU 128         ; port serwera dyskow
+NPORTC  EQU 130         ; port klienta (odpowiedzi serwera)
+NESIZE  EQU 20          ; wpis tablicy dyskow sieciowych
 STACKT  EQU $0800       ; szczyt stosu
 
 ; bledy BDOS
@@ -26,12 +32,14 @@ E_IO    EQU 0
 E_SEL   EQU 1
 E_FMT   EQU 2
 E_RO    EQU 3
+E_NET   EQU 4
 
 ; ---------------------------------------------------------------------
-;  Dane systemu ($D800-$DFFF)
+;  Dane systemu ($D400-$DFFF)
 ; ---------------------------------------------------------------------
-BITMAP  EQU $D800       ; mapy zajetosci blokow, 256 B na dysk A-D
-BUF     EQU $DC00       ; bufor sektora (512 B)
+BITMAP  EQU $D400       ; mapy zajetosci blokow, 256 B na dysk A-F
+BUF     EQU $DA00       ; bufor sektora (512 B)
+NETBUF  EQU $DC00       ; bufor pakietow sieci (512 B)
 V       EQU $DE00
 CURDRV  EQU V+0         ; biezacy dysk
 ADRV    EQU V+1         ; dysk biezacej operacji
@@ -49,7 +57,7 @@ KFULL   EQU V+16        ; znak w zapasie
 KCHAR   EQU V+17
 LASTCR  EQU V+18        ; ostatnia linia zakonczona CR
 FCBP    EQU V+19        ; FCB biezacej operacji (2)
-NBLKS   EQU V+21        ; liczba blokow dyskow A-D (4 x 2)
+NBLKS   EQU V+$160      ; liczba blokow dyskow A-F (6 x 2)
 TMP1    EQU V+29        ; (2)
 TMP2    EQU V+31        ; (2)
 TMP3    EQU V+33
@@ -70,6 +78,14 @@ CCPBUF  EQU V+$40       ; linia polecen: [maks][ile][126 znakow][0]
 CMDFCB  EQU V+$D0       ; FCB polecenia (36)
 TMPFCB  EQU V+$100      ; FCB argumentu (36)
 REN2    EQU V+$130      ; FCB nowej nazwy (36)
+; dyski sieciowe E:, F: - wpis: [stacja serwera (0 = brak)][numer dysku u serwera]
+;                               [1 = zapis dozwolony][nazwa (16)][zapas]
+NETTAB  EQU V+$170      ; 2 x NESIZE
+NSTN    EQU V+$198      ; stacja serwera biezacego zapytania
+NLBA    EQU V+$199      ; (2)
+NHALF   EQU V+$19B
+NCNT    EQU V+$19C
+NDRVE   EQU V+$19D
 
         ORG $C000
         JMP COLD        ; $C000
@@ -84,6 +100,8 @@ COLD    LDS #STACKT
         CLR BUFDIRT
         CLR LASTCR
         CLR KFULL
+        CLR NETTAB      ; brak dyskow sieciowych
+        CLR NETTAB+NESIZE
         LDX #MBANNER
         JSR OUTS
 WARMB   LDS #STACKT
@@ -99,7 +117,7 @@ WARMB   LDS #STACKT
         LDX #TBUF
         STX DMA
         LDA CURDRV
-        CMPA #4
+        CMPA #NDRV
         BLO WB1
         CLR CURDRV
 WB1     JMP CCP
@@ -126,8 +144,16 @@ BDEXT   LDA ARGA        ; funkcje spoza tablicy (jak w CP/M 3)
         JSR F46
         PULS Y,U,PC
 BDX1    CMPB #152
-        BNE BDBAD
+        BNE BDX2
         JSR F152
+        PULS Y,U,PC
+BDX2    CMPB #200
+        BNE BDX3
+        JSR F200
+        PULS Y,U,PC
+BDX3    CMPB #201
+        BNE BDBAD
+        LDD #NETTAB
         PULS Y,U,PC
 
 FNTAB   FDB WARMB,F1,F2,FNONE,FNONE,FNONE,F6,FNONE      ; 0-7
@@ -275,7 +301,7 @@ F13     JSR FLUSH       ; zeruj dyski
         CLRA
         RTS
 
-F14     CMPA #4         ; wybierz dysk
+F14     CMPA #NDRV      ; wybierz dysk
         BLO F14A
         STA ADRV
         LDA #E_SEL
@@ -288,7 +314,7 @@ F14A    STA CURDRV
 
 ; wolne miejsce na dysku A: DMA = [wolne rekordy (3 B)][liczba blokow (2 B)];
 ; D = wolne KB
-F46     CMPA #4
+F46     CMPA #NDRV
         BLO F46A
         STA ADRV
         LDA #E_SEL
@@ -367,11 +393,17 @@ RD1     PSHS D
         STD BUFLBA
         LDA ADRV
         STA BUFDRV
+        CMPA #4
+        BHS RDNET
         STA DSEL
         LDD BUFLBA
         LDX #BUF
         JSR DREAD
         BCS IOERR
+        RTS
+RDNET   LDD BUFLBA
+        JSR NREAD
+        LDX #BUF
         RTS
 
 ; zapisz bufor, jesli zmieniony
@@ -379,6 +411,8 @@ FLUSH   TST BUFDIRT
         BEQ FL1
         CLR BUFDIRT
         LDA BUFDRV
+        CMPA #4
+        LBHS NWRITE
         STA DSEL
         LDD BUFLBA
         LDX #BUF
@@ -393,6 +427,247 @@ DIRTY   PSHS A
         LDA #1
         STA BUFDIRT
         PULS A,PC
+
+; ---------------------------------------------------------------------
+;  BIOS: dyski sieciowe E:, F: (serwer sektorow, port 128)
+; ---------------------------------------------------------------------
+;  Zapytania (klient -> serwer, port 128), odpowiedzi na port 130:
+;    'M' [b0: zapis][nazwa 16]  -> [stan][dysk][zapis 0/1][stacja piszaca]
+;    'U' [dysk]                 -> [stan]
+;    'R' [dysk][sektor 2]       -> 512 B danych albo [stan]
+;    'W' [dysk][sektor 2][polowa 0/1][256 B] -> [stan]
+;  Stan: 0 ok, 1 brak dysku, 2 brak wolnego napedu, 3 dysk zajety,
+;        4 zle zapytanie, 5 blad dysku, 6 tylko do odczytu
+
+; A = dysk 4-5 -> X = jego wpis w NETTAB
+NENT    PSHS D
+        SUBA #4
+        LDB #NESIZE
+        MUL
+        ADDD #NETTAB
+        TFR D,X
+        PULS D,PC
+
+; otwiera port klienta i odbiera zalegle pakiety (do NETBUF)
+NDRAIN  PSHS X
+        LDA #NPORTC
+        STA NPORT
+        LDA #3
+        STA NSTAT
+ND1     LDA NSTAT
+        BITA #$40
+        BEQ ND9
+        LDX #NETBUF
+        STX NDMA
+        LDA #2
+        STA NSTAT
+        BRA ND1
+ND9     PULS X,PC
+
+; wysyla NETBUF (D bajtow) do stacji NSTN, odpowiedz odbiera pod U
+; -> C=0 ok (NLEN = dlugosc odpowiedzi), C=1 siec nie odpowiada
+NXCHG   PSHS X,Y
+        STD NLEN
+        LDA NSTN
+        STA NDST
+        LDA #NPORTS
+        STA NPORT
+        LDD #NETBUF
+        STD NDMA
+        LDA #1
+        STA NSTAT
+NX1     LDA NSTAT
+        BMI NX1
+        LDA NRES
+        BNE NXERR
+        LDA #10         ; czekaj na odpowiedz (kilka sekund)
+        STA NCNT
+NX2     LDY #0
+NX3     LDA NSTAT
+        BITA #$40
+        BNE NX4
+        LEAY -1,Y
+        BNE NX3
+        DEC NCNT
+        BNE NX2
+NXERR   ORCC #1
+        PULS X,Y,PC
+NX4     STU NDMA
+        LDA #2
+        STA NSTAT
+        LDA NRXPRT
+        CMPA #NPORTC
+        BNE NX3
+        LDA NRXSRC
+        CMPA NSTN
+        BNE NX3
+        ANDCC #$FE
+        PULS X,Y,PC
+
+; czytaj sektor D dysku sieciowego BUFDRV do BUF
+NREAD   PSHS Y,U
+        STD NLBA
+        LDA BUFDRV
+        STA NDRVE
+        JSR NENT
+        JSR NDRAIN
+        LDA ,X
+        STA NSTN
+        LDA #'R'
+        STA NETBUF
+        LDA 1,X
+        STA NETBUF+1
+        LDD NLBA
+        STD NETBUF+2
+        LDD #4
+        LDU #BUF
+        JSR NXCHG
+        BCS NERR
+        LDD NLEN
+        CMPD #512
+        BNE NSTERR
+        PULS Y,U,PC
+NSTERR  LDA BUF         ; stan zamiast danych
+        BRA NST1
+
+; zapisz BUF do sektora BUFLBA dysku sieciowego BUFDRV (dwie polowy)
+NWRITE  PSHS Y,U
+        LDA BUFDRV
+        STA NDRVE
+        JSR NENT
+        JSR NDRAIN
+        LDA ,X
+        STA NSTN
+        CLR NHALF
+NW1     LDA #'W'
+        STA NETBUF
+        LDA 1,X
+        STA NETBUF+1
+        LDD BUFLBA
+        STD NETBUF+2
+        LDA NHALF
+        STA NETBUF+4
+        LDY #BUF
+        TSTA
+        BEQ NW2
+        LEAY 256,Y
+NW2     LDU #NETBUF+5
+        CLRB
+NW3     LDA ,Y+
+        STA ,U+
+        DECB
+        BNE NW3
+        LDD #261
+        LDU #NETBUF
+        JSR NXCHG
+        BCS NERR
+        LDA NETBUF
+        BNE NST1
+        INC NHALF
+        LDA NHALF
+        CMPA #2
+        BLO NW1
+        PULS Y,U,PC
+
+NERR    LDA NDRVE
+        STA ADRV
+        LDA #E_NET
+        JMP BDERR
+NST1    LDB NDRVE
+        STB ADRV
+        CMPA #6
+        BNE NST2
+        LDA #E_RO
+        JMP BDERR
+NST2    CMPA #1
+        BNE NST3
+        LDA #E_SEL
+        JMP BDERR
+NST3    LDA #E_IO
+        JMP BDERR
+
+; funkcja 200: dysk sieciowy. X -> [dysk 4-5][stacja serwera; 0 = odlacz]
+;   [b0: zapis][nazwa 16][odpowiedz serwera 4 B] -> A = stan serwera,
+;   $FE siec nie odpowiada, $FF zly dysk
+F200    JSR FLUSH
+        LDA #$FF
+        STA BUFDRV
+        LDU ARGX
+        LDA ,U
+        CMPA #4
+        BLO F2BAD
+        CMPA #NDRV
+        BHS F2BAD
+        LDX #BITS       ; dysk do ponownego zalogowania
+        LDB A,X
+        COMB
+        ANDB LOGINV
+        STB LOGINV
+        JSR NENT
+        BSR NUMNT
+        LDA 1,U
+        BEQ F2OK
+        STA NSTN
+        JSR NDRAIN
+        LDA #'M'
+        STA NETBUF
+        LDA 2,U
+        STA NETBUF+1
+        LDB #16
+        PSHS X,U
+        LEAU 3,U
+        LDX #NETBUF+2
+F2A     LDA ,U+
+        STA ,X+
+        DECB
+        BNE F2A
+        LDD #18
+        LDU #NETBUF
+        JSR NXCHG
+        PULS X,U
+        BCS F2NET
+        LDD NETBUF      ; odpowiedz do bloku programu
+        STD 19,U
+        LDD NETBUF+2
+        STD 21,U
+        LDA NETBUF
+        BNE F2RET
+        LDA 1,U         ; wpis tablicy
+        STA ,X
+        LDD NETBUF+1
+        STD 1,X
+        LDB #16
+        PSHS X,U
+        LEAU 3,U
+        LEAX 3,X
+F2B     LDA ,U+
+        STA ,X+
+        DECB
+        BNE F2B
+        PULS X,U
+F2OK    CLRA
+F2RET   RTS
+F2NET   LDA #$FE
+        RTS
+F2BAD   LDA #$FF
+        RTS
+
+; odlacz dysk sieciowy z wpisu X (serwer zwalnia prawo zapisu)
+NUMNT   LDA ,X
+        BEQ NU9
+        STA NSTN
+        JSR NDRAIN
+        LDA #'U'
+        STA NETBUF
+        LDA 1,X
+        STA NETBUF+1
+        PSHS U
+        LDD #2
+        LDU #NETBUF
+        JSR NXCHG
+        PULS U
+        CLR ,X
+NU9     RTS
 
 ; blad BDOS: komunikat i goracy start
 BDERR   PSHS A
@@ -415,6 +690,8 @@ BDERR   PSHS A
         PULS A
         CMPA #E_SEL     ; dysk nie do uzycia: wroc na A:
         BEQ BE1
+        CMPA #E_NET
+        BEQ BE1
         CMPA #E_FMT
         BNE BE2
 BE1     LDA ADRV
@@ -434,10 +711,16 @@ LOGIN   LDA ADRV
         RTS
 LG0     PSHS B
         LDA ADRV
-        STA DSEL
+        CMPA #4
+        BLO LG0A
+        JSR NENT        ; dysk sieciowy: czy podlaczony?
+        TST ,X
+        BNE LG1
+        BRA LG0B
+LG0A    STA DSEL
         LDA DCMD        ; status: b7 = nosnik w napedzie
         BMI LG1
-        LDA #E_SEL
+LG0B    LDA #E_SEL
         JMP BDERR
 LG1     LDD #0
         JSR RDSEC
@@ -490,7 +773,7 @@ LG6     LDB DIRIDX
 LGF     LDA #E_FMT
         JMP BDERR
 
-BITS    FCB 1,2,4,8
+BITS    FCB 1,2,4,8,16,32
 
 ; X = mapa zajetosci dysku ADRV
 BMAP    LDA ADRV
@@ -694,7 +977,7 @@ SETFCB  LDX ARGX
         BRA SF2
 SF1     LDA CURDRV
 SF2     STA ADRV
-        CMPA #4
+        CMPA #NDRV
         LBLO LOGIN
         LDA #E_SEL
         JMP BDERR
@@ -1758,7 +2041,7 @@ MBDOS   FCB 13,10
         FCB 0
 MCOLON  FCC ": "
         FCB 0
-ERRTAB  FDB MEIO,MESEL,MEFMT,MERO
+ERRTAB  FDB MEIO,MESEL,MEFMT,MERO,MENET
 MEIO    FCC "ZLY SEKTOR"
         FCB 0
 MESEL   FCC "BRAK DYSKU"
@@ -1766,6 +2049,8 @@ MESEL   FCC "BRAK DYSKU"
 MEFMT   FCC "NIE SFORMATOWANY"
         FCB 0
 MERO    FCC "TYLKO DO ODCZYTU"
+        FCB 0
+MENET   FCC "SIEC NIE ODPOWIADA"
         FCB 0
 MSEP    FCC " : "
         FCB 0

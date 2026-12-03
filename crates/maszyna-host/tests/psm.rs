@@ -365,7 +365,7 @@ Q
 
     // dysk utworzony przez FORMAT: startowy, z plikami skopiowanymi przez PIP
     let mut dane = std::fs::read(dir.join("DANE.img")).unwrap();
-    assert_eq!(&dane[0..8], &[b'M', b'9', 0xC0, 0, 0xC0, 0, 0, 12]);
+    assert_eq!(&dane[0..8], &[b'M', b'9', 0xC0, 0, 0xC0, 0, 0, 10]);
     assert_eq!(&dane[512..512 + psm::PSM_SYSTEM.len()], psm::PSM_SYSTEM);
     let (boot, _) = run(&mut dane, "B\nDIR *.TXT\nBYE\nQ\n", |_| {});
     assert!(boot.contains("PS/M 1.0 dla Maszyny 6809") && boot.contains("A: KOPIA    TXT"), "{boot}");
@@ -380,5 +380,124 @@ Q
     assert!(f("HELLO.COM").read_only && !f("HELLO.COM").system);
     assert!(f("DUMP.COM").system && !f("DUMP.COM").read_only);
     assert!(!dir.join("TMP.img").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dyski sieciowe: serwer sektorów (stacja 254) i dwie stacje-klienci przez prawdziwe UDP.
+/// Wielu czyta, jeden pisze.
+#[test]
+fn network_disk_server() {
+    use maszyna_host::disk::DiskLibrary;
+    use maszyna_host::net::UdpLink;
+    use std::net::Ipv4Addr;
+
+    let dir = std::env::temp_dir().join(format!("maszyna-test-psmnet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut lib = DiskLibrary::open(&dir).unwrap();
+    let sys = lib.create("sys", 512, "").unwrap();
+    let mut img = system_disk(512);
+    PsmFs::open(&mut img).unwrap().write("SERWER.COM", &com("serwer.asm")).unwrap();
+    std::fs::write(&sys.path, &img).unwrap();
+    let dane = lib.create("dane", 256, "").unwrap();
+    let mut img = std::fs::read(&dane.path).unwrap();
+    psm::format(&mut img, Some("Dane")).unwrap();
+    PsmFs::open(&mut img).unwrap().write("TEKST.TXT", b"Tekst z serwera\n").unwrap();
+    std::fs::write(&dane.path, &img).unwrap();
+    lib.mount(0, "sys").unwrap();
+
+    let client_disk = || {
+        let mut img = system_disk(256);
+        let mut fs = PsmFs::open(&mut img).unwrap();
+        fs.write("NET.COM", &com("net.asm")).unwrap();
+        fs.write("PIP.COM", &com("pip.asm")).unwrap();
+        fs.write("STAT.COM", &com("stat.asm")).unwrap();
+        img
+    };
+    let (mut d1, mut d2) = (client_disk(), client_disk());
+    let local = Ipv4Addr::new(127, 255, 255, 255);
+    let port = 46830;
+    let (mut l0, mut l1, mut l2) =
+        (UdpLink::open(port, local).unwrap(), UdpLink::open(port, local).unwrap(), UdpLink::open(port, local).unwrap());
+    let (mut r0, mut r1, mut r2) = (vec![0u8; 256 * 1024], vec![0u8; 256 * 1024], vec![0u8; 256 * 1024]);
+    let mut srv = Machine::new(&mut r0, MONITOR_ROM, ScriptTerminal::new("N 254 TEST\rB\rSERWER\r"), lib, 2_000_000);
+    let mut c1 = Machine::new(&mut r1, MONITOR_ROM, ScriptTerminal::new("N 1 TEST\rB\r"), RamDisk { data: &mut d1 }, 2_000_000);
+    let mut c2 = Machine::new(&mut r2, MONITOR_ROM, ScriptTerminal::new("N 2 TEST\rB\r"), RamDisk { data: &mut d2 }, 2_000_000);
+    srv.sys.net.attach(&mut l0, 100);
+    c1.sys.net.attach(&mut l1, 101);
+    c2.sys.net.attach(&mut l2, 102);
+
+    macro_rules! out {
+        ($m:expr) => {
+            $m.sys.terminal.host.output_text()
+        };
+    }
+    macro_rules! step {
+        ($what:expr, $cond:expr) => {{
+            let t = std::time::Instant::now();
+            loop {
+                srv.run(40_000);
+                c1.run(40_000);
+                c2.run(40_000);
+                if $cond(&out!(srv), &out!(c1), &out!(c2)) {
+                    break;
+                }
+                assert!(
+                    t.elapsed().as_secs() < 20,
+                    "{}\n--- serwer:\n{}\n--- 1:\n{}\n--- 2:\n{}",
+                    $what,
+                    out!(srv),
+                    out!(c1),
+                    out!(c2)
+                );
+            }
+        }};
+    }
+    step!("start", |s: &str, a: &str, b: &str| s.contains("Esc konczy.") && a.ends_with("A>") && b.ends_with("A>"));
+    let t = std::time::Instant::now();
+    while t.elapsed().as_millis() < 300 {
+        srv.run(20_000);
+        c1.run(20_000);
+        c2.run(20_000);
+    }
+
+    c1.sys.terminal.host.input.extend(b"NET E: 254 DANE\rE:\rDIR\rTYPE TEKST.TXT\rPIP E:=A:HELLO.COM\rHELLO\rSTAT E:\rNET\r");
+    step!("klient 1", |_: &str, a: &str, _: &str| a.ends_with("F: (brak)\r\nE>"));
+    c2.sys.terminal.host.input.extend(b"NET E: 254 DANE\rDIR E:\rERA E:HELLO.COM\rNET F: 254 BRAK\rNET F: 77 DANE\r");
+    step!("klient 2", |_: &str, _: &str, b: &str| b.ends_with("Serwer nie odpowiada\r\nA>"));
+    c1.sys.terminal.host.input.extend(b"A:\rNET E:\r");
+    step!("klient 1 odlacza", |s: &str, _: &str, _: &str| s.contains("koniec pracy z B:"));
+    c2.sys.terminal.host.input.extend(b"NET E: 254 DANE\rERA E:HELLO.COM\rDIR E:\r");
+    step!("klient 2 pisze", |_: &str, _: &str, b: &str| b.ends_with("A>DIR E:\r\nE: TEKST    TXT\r\nA>"));
+    srv.sys.terminal.host.input.extend(b"\x1b");
+    step!("koniec serwera", |s: &str, _: &str, _: &str| s.contains("Serwer zatrzymany"));
+
+    let (s, a, b) = (out!(srv), out!(c1), out!(c2));
+    let all = format!("--- serwer:\n{s}\n--- 1:\n{a}\n--- 2:\n{b}");
+    println!("{all}");
+    for (o, t) in [
+        (&a, "E: DANE na stacji 254, zapis"),
+        (&a, "E>DIR\r\nE: TEKST    TXT\r\n"),
+        (&a, "Tekst z serwera\r\n"),
+        (&a, "A:HELLO.COM -> E:HELLO.COM"),
+        (&a, "E>HELLO\r\nWitaj w PS/M!"),
+        (&a, "E>STAT E:\r\nE: wolne 232 KB z 240 KB"),
+        (&b, "E: DANE na stacji 254, tylko odczyt (pisze stacja 1)"),
+        (&b, "E: TEKST    TXT : HELLO    COM"),
+        (&b, "Blad BDOS na E: TYLKO DO ODCZYTU"),
+        (&b, "Serwer nie ma takiego dysku"),
+        (&b, "A>NET F: 77 DANE\r\nSerwer nie odpowiada"),
+        (&b, "A>DIR E:\r\nE: TEKST    TXT\r\n"),
+        (&s, "Stacja 1: DANE w B: zapis"),
+        (&s, "Stacja 2: DANE w B: odczyt"),
+        (&s, "Stacja 1: koniec pracy z B:"),
+        (&s, "Stacja 2: DANE w B: zapis"),
+    ] {
+        assert!(o.contains(t), "brak {t:?}\n{all}");
+    }
+    drop(srv);
+    let mut img = std::fs::read(&dane.path).unwrap();
+    let fs = PsmFs::open(&mut img).unwrap();
+    assert!(!fs.exists("HELLO.COM"));
+    assert!(fs.exists("TEKST.TXT"));
     let _ = std::fs::remove_dir_all(&dir);
 }

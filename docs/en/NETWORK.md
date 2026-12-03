@@ -13,7 +13,7 @@ Progress:
 |---|---|---|
 | 1 | settings memory, station number and network name, `N` command | **done** |
 | 2 | network controller, UDP transport, announcements, acknowledgements, BASIC commands, the `czat.bas` chat program | **done** |
-| 3 | file server: the SERWER program, network drive on the client | planned |
+| 3 | disk server: `SERWER.COM` and network drives E:, F: in the PS/M system ([SYSTEM.md](SYSTEM.md#6-network-sector-server)) | **done** |
 | 4 | direct operations with approval | planned |
 | 5 | more network commands in BASIC (e.g. network drives) | planned |
 | 6 | Pico 2 W: the same protocol over Wi-Fi | when the hardware arrives |
@@ -180,7 +180,7 @@ sequence number) is acknowledged again but does not enter the inbox twice. A res
 Machine closes the ports and empties the inbox.
 
 Port convention: 1-127 for user programs (the chat uses port 1), from 128 system services:
-128 – file server, 129 – direct operations.
+128 – file server, 129 – direct operations, 130 – disk server replies to a PS/M client.
 
 Assembler example (constants from `sw/rom.inc`): sending 6 bytes from `$2000` to station 2,
 port 7.
@@ -205,26 +205,21 @@ The `STATION`, `STATIONS`, `NETOPEN`, `NETCLOSE`, `NETSEND` statements and the `
 `NET$` and `INKEY$` functions are described in [BASIC.md](BASIC.md#network). The
 `sw/czat.bas` program is a chat: messages from others appear while you type your own.
 
-## 4. File server: network drive
+## 4. Disk server – done (in the PS/M system)
 
-The **server** is a Machine (station 254) running the **SERWER** assembler program:
+The **server** is a Machine (station 254) running `SERWER.COM` under the PS/M system. It
+shares the disks in its library, handles "mount" (read-only or with writing), "unmount",
+"read sector" and "write sector" requests, enforces **"many read, one writes"** (a second
+station gets the disk read-only and is told which station writes) and logs mounts on screen.
 
-* it shares the disks in its library;
-* it handles requests: list disks, mount (read-only or with writing), unmount,
-  read sector, write sector;
-* it enforces **"many read, one writes"**: a second write request is refused with the reason
-  "disk busy for writing by station 7";
-* it shows a log on screen: who is connected and who reads or writes what.
+A **client** running PS/M mounts a server disk as drive E: or F: with `NET E: 254 DANE`; the
+system's BIOS turns sector reads and writes into requests to the server. So all PS/M
+programs (`DIR`, `PIP`, `STAT`, `BASIC.COM`…) work on a network drive unchanged. Description
+and protocol: [SYSTEM.md](SYSTEM.md#6-network-sector-server).
 
-The **client** mounts a server disk as one of its drives, e.g. "drive 2 = disk DANE from
-station 254". The disk controller does this: it turns ordinary sector commands on such a
-drive into requests to the server. So the monitor, BASIC, the game and the spreadsheet work
-over the network unchanged: `B` boots a program from the server, and `SAVE`/`LOAD` and
-saving a spreadsheet go to the server.
-
-One small ROM change is needed: the sector read and write routines (`DREAD`, `DWRITE`)
-must wait until the disk is no longer "busy". Today they assume the operation finishes at
-once. There are 44 bytes left in the ROM for this.
+A network drive outside PS/M (in the monitor and in BASIC started from ROM) would need
+support in the disk controller and a change to the ROM's `DREAD`/`DWRITE` routines – that is
+left for stage 5.
 
 ## 5. Direct operations with approval
 

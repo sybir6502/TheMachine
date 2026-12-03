@@ -188,15 +188,18 @@ A simple disk operating system modelled on CP/M 2.2: the `A>` prompt, 8.3 file n
 drives A:-D:, `DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `.COM` programs loaded at `$1000` and system
 calls with the CP/M function numbers. Programs: `STAT` (free space, file attributes, the disk
 library), `PIP` (copying), `FORMAT` (new bootable disks) and `BASIC` saving programs to files.
+Network drives: `SERWER.COM` on station 254 shares its library disks, and `NET E: 254 DANE`
+mounts one as drive E: or F: on another Machine (many read, one writes).
 `maszyna fs` moves files between the PC and PS/M disks:
 
 ```bash
 maszyna fs format psm                    # bootable PS/M disk
 maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
 maszyna run --disk psm                   # in the monitor: B
 ```
 
-Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md). Next: a network disk server.
+Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md).
 
 ### Raspberry Pi Pico
 
@@ -316,7 +319,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-60 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+61 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -328,7 +331,8 @@ over real UDP, duplicate station numbers, the BASIC chat), the disk library in f
 (as on the Pico: creating, deleting, batched writes, a torn directory write, BASIC saving to
 it and loading after a power cycle), the PS/M operating system (built-in commands, .COM
 programs, files spanning several directory entries, random access, two drives, the PC-side
-file system, BASIC saving to files, STAT, PIP and FORMAT on the disk library), and breaking a program with Ctrl+B,
+file system, BASIC saving to files, STAT, PIP and FORMAT on the disk library, a disk server with two
+clients over UDP), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
 
 NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
@@ -534,15 +538,18 @@ Prosty system dyskowy na wzór CP/M 2.2: znak zachęty `A>`, pliki o nazwach 8.3
 A:-D:, polecenia `DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, programy `.COM` ładowane od `$1000`
 i wywołania systemowe o numerach z CP/M. Programy: `STAT` (wolne miejsce, atrybuty plików,
 biblioteka dysków), `PIP` (kopiowanie), `FORMAT` (nowe dyski startowe) i `BASIC` zapisujący
-programy do plików. Pliki między PC a dyskami PS/M przenosi `maszyna fs`:
+programy do plików. Dyski sieciowe: `SERWER.COM` na stacji 254 udostępnia dyski ze swojej
+biblioteki, a `NET E: 254 DANE` podłącza jeden z nich jako napęd E: lub F: innej Maszyny
+(wielu czyta, jeden pisze). Pliki między PC a dyskami PS/M przenosi `maszyna fs`:
 
 ```bash
 maszyna fs format psm                    # dysk startowy z PS/M
 maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
 maszyna run --disk psm                   # w monitorze: B
 ```
 
-Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md). Dalej: serwer dysków w sieci.
+Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md).
 
 ### Raspberry Pi Pico
 
@@ -659,7 +666,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-60 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+61 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -671,7 +678,8 @@ UDP, powtórzony numer stacji, czat w BASIC-u), biblioteka dysków w pamięci fl
 tworzenie, usuwanie, grupowanie zapisów, przerwany zapis katalogu, BASIC zapisujący program
 i wczytujący go po wyłączeniu zasilania), system PS/M (polecenia wbudowane, programy .COM,
 pliki wieloczęściowe, dostęp swobodny, dwa dyski, system plików po stronie PC, BASIC
-zapisujący do plików, STAT, PIP i FORMAT na bibliotece dysków) oraz przerwanie programu Ctrl+B, wznowienie
+zapisujący do plików, STAT, PIP i FORMAT na bibliotece dysków, serwer dysków z dwoma
+klientami przez UDP) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
 
 Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle

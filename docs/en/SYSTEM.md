@@ -5,7 +5,7 @@
 PS/M ("Program Sterujący dla Mikrokomputerów", the Polish expansion of "Control Program for
 Microcomputers") is a simple disk operating system modelled on CP/M 2.2: the `A>` prompt,
 8.3 file names on drives A:-D:, `.COM` programs and system calls with the same numbers as in
-CP/M. Network drives from a sector server (Machine no. 254) will come later.
+CP/M. Drives E: and F: can come from a sector server on the network (Machine no. 254).
 
 Progress:
 
@@ -13,7 +13,7 @@ Progress:
 |---|---|---|
 | 1 | disk format, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), `.COM` programs, `maszyna fs` on the PC | **done** |
 | 2 | programs: `STAT` (free space, disk library), `PIP` (copying), `FORMAT`, `BASIC.COM` saving to files | **done** |
-| 3 | network: `SERWER.COM` (sector server), network drives E:-H:, the `NET` command | planned |
+| 3 | network: `SERWER.COM` (sector server), network drives E:, F:, the `NET` command | **done** |
 | 4 | Pico: a system disk in the flash disk library | planned |
 
 ## 1. Quick start (PC)
@@ -61,7 +61,7 @@ space for files.)
 
 | command | effect |
 |---|---|
-| `B:` | change the current drive (A:-D: = drives 0-3) |
+| `B:` | change the current drive (A:-D: = drives 0-3, E:, F: – network drives) |
 | `DIR [d:][pattern]` | list files, e.g. `DIR *.COM`, `DIR B:` |
 | `TYPE file` | show a text file (Ctrl+C or Esc stops) |
 | `ERA pattern` | delete files (`ERA *.*` asks first) |
@@ -128,8 +128,8 @@ The system is copied from memory, so every formatted disk is bootable. The answe
 | `$0000-$00FF` | base page: `$005C` FCB 1, `$006C` FCB 2, `$0080` arguments and default DMA buffer |
 | `$0100-$07FF` | as in the monitor (vectors, variables, stack from `$0800` down) |
 | `$1000-$BFFF` | **programs (TPA), 44 KB** – a `.COM` file is loaded at `$1000` |
-| `$C000-$D7FF` | system code: CCP, BDOS, BIOS (about 3.6 KB of 6 KB used) |
-| `$D800-$DFFF` | system data: block maps, sector buffer, variables |
+| `$C000-$D3FF` | system code: CCP, BDOS, BIOS (about 4.3 KB of 5 KB used) |
+| `$D400-$DFFF` | system data: block maps of drives A:-F:, sector buffer, network buffer, variables |
 | `$E000-$FFFF` | monitor ROM and I/O (the system uses the ROM API) |
 
 MMU window 3 (`$C000`) must show page 3 – the system lives there. A warm start sets windows
@@ -157,7 +157,7 @@ Fixed addresses: `$C000` cold start, `$C003` warm start (`WBOOT`), `$C006` `BDOS
 | 11 | key waiting? | – | A = `$FF` yes, 0 no |
 | 12 | version | – | A = `$10` (1.0) |
 | 13 | reset disks | – | DMA = `$0080`, directories read again |
-| 14 | select drive | A = 0-3 | – |
+| 14 | select drive | A = 0-5 | – |
 | 15 | open file | X = FCB | A = 0 found, `$FF` not found |
 | 16 | close file | X = FCB | A = 0 / `$FF` |
 | 17 | search first | X = FCB (pattern; `?` in byte 12 = all parts) | A = 0 and the directory entry (32 B) in DMA, `$FF` none |
@@ -168,28 +168,30 @@ Fixed addresses: `$C000` cold start, `$C003` warm start (`WBOOT`), `$C006` `BDOS
 | 22 | make file | X = FCB | A = 0, `$FF` directory full |
 | 23 | rename | X = FCB, new name in bytes 17-27 | A = 0 / `$FF` |
 | 24 | logged-in drives | – | D = bit mask |
-| 25 | current drive | – | A = 0-3 |
+| 25 | current drive | – | A = 0-5 |
 | 26 | DMA address | X = address | – |
 | 30 | attributes | X = FCB (bit 7 of bytes 9, 10) | A = 0 / `$FF` |
 | 33 | read random | X = FCB, record number in bytes 33-35 | A = 0, 1 no data, 4 no such part, 6 out of range |
 | 34 | write random | as 33 | A = 0, 2 disk full, 6 |
 | 35 | file size | X = FCB | record number past the end in bytes 33-35 |
 | 36 | current record number | X = FCB | bytes 33-35 |
-| 46 | free space (as in CP/M 3) | A = drive 0-3 | D = free KB; in DMA: free records (3 B), number of blocks (2 B) |
+| 46 | free space (as in CP/M 3) | A = drive 0-5 | D = free KB; in DMA: free records (3 B), number of blocks (2 B) |
 | 152 | parse a file name (as in CP/M 3) | X = [text address][FCB address] | FCB filled in, D = address after the name |
+| 200 | network drive (PS/M) | X = [drive 4-5][server station, 0 = unmount][b0 = write][name 16 B][4 B for the reply] | A = server status (0 ok), `$FE` network does not answer, `$FF` bad drive; the server's reply in the last 4 B |
+| 201 | network drive table (PS/M) | – | D = address: 2 entries of 20 B: [station][disk][write][name 16 B][spare] |
 
 Differences from CP/M: 16-bit numbers are stored high byte first (as on the 6809), including
 the random record number (byte 33 = highest, 34-35 = number); functions 17/18 copy one entry
 (32 B) to DMA, not a whole directory sector.
 
-**FCB** (36 B, as in CP/M): 0 drive (0 = current, 1-4 = A-D), 1-8 name, 9-11 type (padded
+**FCB** (36 B, as in CP/M): 0 drive (0 = current, 1-6 = A-F), 1-8 name, 9-11 type (padded
 with spaces), 12 part number (EX), 13 S1 (bit 7 – modified; set by the system), 14 S2,
 15 records in this part (RC), 16-31 block numbers, 32 current record (CR), 33-35 random
 record. A record is 128 bytes.
 
 **Disk errors** are reported by the system: `Blad BDOS na B: ZLY SEKTOR` (BDOS error on B:
 bad sector; also `BRAK DYSKU` – no disk, `NIE SFORMATOWANY` – not formatted,
-`TYLKO DO ODCZYTU` – read-only), followed by a return to the prompt.
+`TYLKO DO ODCZYTU` – read-only, `SIEC NIE ODPOWIADA` – network does not answer), followed by a return to the prompt.
 
 ## 5. Disk format
 
@@ -198,7 +200,7 @@ bad sector; also `BRAK DYSKU` – no disk, `NIE SFORMATOWANY` – not formatted,
 | sectors | contents |
 |---|---|
 | 0 | boot header (`M9`, load and start address `$C000`, number of system sectors), label `$10-$2F`, PS/M parameters from `$30` |
-| 1-31 | the system (currently 8 sectors, about 3.6 KB; loaded by the monitor's `B` command) |
+| 1-31 | the system (currently 9 sectors, about 4.3 KB; loaded by the monitor's `B` command) |
 | 32- | blocks: block *n* = sectors 32+4*n* .. 35+4*n* |
 
 Parameters in sector 0: `$30-$33` = `PSM1`, `$34-$35` = first block sector (32),
@@ -217,10 +219,75 @@ The **directory** occupies blocks 0-1: 128 entries of 32 bytes:
 One part (entry) covers 16 KB of a file. A disk can have up to 2048 blocks (4 MB).
 The system builds the block map on the first access to a disk.
 
-## 6. Network: sector server (stage 3, design)
+## 6. Network: sector server
 
-The server is Machine no. 254 running `SERWER.COM`. It shares disks from its library on port
-128. A client mounts a whole disk: `NET E: 254 DANE` – from then on the BIOS turns sector reads
-and writes on drive E: into requests to the server. Rule "many read, one writes": the server
-refuses a second station that asks to mount with writing. The protocol will be specified in
-stage 3.
+Disks can be shared with other Machines. The **server** is a Machine (by convention no. 254)
+running `SERWER.COM`; a **client** mounts a whole disk from the server's library as its drive
+**E:** or **F:** and uses it like a local one (`DIR`, `TYPE`, `PIP`, running programs, BASIC).
+The client's BIOS turns sector reads and writes into requests to the server.
+
+The rule is **"many read, one writes"**: the first station that mounts a disk with writing
+may write to it; the others get it read-only until that station unmounts it. The server's
+drive A: (the system disk) is always read-only.
+
+Setup (every Machine has a station number and the same network name, see
+[NETWORK.md](NETWORK.md)):
+
+```bash
+maszyna fs put psm sw/psm/serwer.asm sw/psm/net.asm
+maszyna run --disk psm --nvram server.nvram --station 254 --net HOME   # server
+maszyna run --disk psm2 --nvram st1.nvram --station 1 --net HOME       # client
+```
+
+```text
+A>SERWER                                    (on the server)
+Serwer dyskow PS/M: stacja 254, port 128. Esc konczy.
+Stacja 1: DANE w B: zapis
+
+A>NET E: 254 DANE                           (on the client)
+E: DANE na stacji 254, zapis
+A>E:
+E>DIR
+```
+
+(Server: "disk server, station 254, port 128, Esc ends"; "station 1: DANE in B:, writing".
+Client: "E: DANE on station 254, writing".)
+
+**SERWER** shares disks from its library: a disk that is already in one of the server's
+drives is shared from that drive, another one is mounted in a free drive B:-D: (so at most 3
+disks plus A: at a time). Every mount and unmount is shown on the screen. Esc or Ctrl+C stops
+the server.
+
+**NET** on the client:
+
+| command | effect |
+|---|---|
+| `NET` | list of network drives |
+| `NET E: 254 DANE` | mounts disk `DANE` from station 254 as E: – with writing if nobody else writes, otherwise read-only (saying which station writes) |
+| `NET E: 254 DANE R` | read-only |
+| `NET E:` | unmounts the disk (the server releases the write right) |
+
+When the server stops answering, an operation on a network drive ends with
+`Blad BDOS na E: SIEC NIE ODPOWIADA` (the network does not answer) and a return to `A>`.
+Writing to a disk mounted read-only gives `TYLKO DO ODCZYTU`.
+
+### Protocol
+
+Requests go to the server's port 128, replies to the client's port 130 (acknowledged packets
+with up to 512 B of data – see [NETWORK.md](NETWORK.md)). The client waits a few seconds for
+a reply.
+
+| request | data | reply |
+|---|---|---|
+| mount | `'M'`, b0 = write, name (16 B, zero-padded) | status, disk number on the server, write 0/1, writing station |
+| unmount | `'U'`, disk number | status |
+| read | `'R'`, disk number, sector (2 B) | 512 B of sector data or 1 B status |
+| write | `'W'`, disk number, sector (2 B), half 0/1, 256 B of data | status |
+
+A 512-byte sector is written with two requests (a packet holds at most 512 B of data); each
+time the server reads the sector, replaces one half and writes it back. Status: 0 ok, 1 no
+disk, 2 no free drive, 3 disk busy, 4 bad request, 5 disk error, 6 read-only. The disk number
+is the server's drive number (0-3).
+
+A program can also call the system itself: function 200 (mount/unmount) and 201 (network
+drive table) – see the BDOS table.

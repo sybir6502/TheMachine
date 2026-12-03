@@ -11,9 +11,9 @@
 CLRREC  PSHS D,X
         LDX #REC
         LDB #64
-CR1     CLR ,X+
+DSK_C1     CLR ,X+
         DECB
-        BNE CR1
+        BNE DSK_C1
         LDA #$FF
         STA REC+51
         PULS D,X,PC
@@ -21,34 +21,34 @@ CR1     CLR ,X+
 RECNM   JSR SKIPS
         LDX #REC
         LDB #15
-RN1     LDA ,U
-        BEQ RN9
+DSK_R1     LDA ,U
+        BEQ DSK_R9
         CMPA #' '
-        BEQ RN9
+        BEQ DSK_R9
         STA ,X+
         LEAU 1,U
         DECB
-        BNE RN1
-RN9     RTS
+        BNE DSK_R1
+DSK_R9     RTS
 
 DKCMD   LDX #REC
         STX DDMA
         STA DCMD
         LDA DCMD
         BITA #$40
-        BNE DKE
+        BNE DSK_E
         ANDCC #$FE
         RTS
-DKE     LDB DERR
+DSK_E     LDB DERR
         BSR DKMSG
         ORCC #1
         RTS
 
 DKMSG   DECB            ; kod 1..7
         CMPB #6
-        BLS DM1
+        BLS DSK_M1
         LDB #4
-DM1     ASLB
+DSK_M1     ASLB
         LDX #DKMSGS
         ABX
         LDX ,X

@@ -282,7 +282,7 @@ shown by `FRE(0)` and by the message after BASIC starts.
 
 ### The PS/M system
 
-The system occupies `$C000-$DFFF` (code `$C000-$D7FF`, data `$D800-$DFFF`) and loads `.COM`
+The system occupies `$C000-$DFFF` (code `$C000-$D3FF`, data `$D400-$DFFF`) and loads `.COM`
 programs at `$1000` (up to `$BFFF`). The base page `$005C-$00FF` holds the argument FCBs and
 the `$0080` buffer. Details: [SYSTEM.md](SYSTEM.md#3-memory).
 

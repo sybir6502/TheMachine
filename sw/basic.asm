@@ -1831,7 +1831,7 @@ MF00    CLR B,U
         LDA ,X
         ANDA #$DF
         SUBA #'A'
-        CMPA #3
+        CMPA #5          ; A-F (E, F - dyski sieciowe PS/M)
         LBHI ERRFNAM
         INCA
         STA ,U
