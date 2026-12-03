@@ -12,7 +12,7 @@ Postęp:
 | etap | zakres | stan |
 |---|---|---|
 | 1 | format dysku, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), programy `.COM`, `maszyna fs` na PC | **gotowe** |
-| 2 | programy: `STAT` (wolne miejsce, biblioteka dysków), `PIP` (kopiowanie), `FORMAT`, `BASIC.COM` z zapisem do plików | planowany |
+| 2 | programy: `STAT` (wolne miejsce, biblioteka dysków), `PIP` (kopiowanie), `FORMAT`, `BASIC.COM` z zapisem do plików | **gotowe** |
 | 3 | sieć: `SERWER.COM` (serwer sektorów), dyski sieciowe E:-H:, polecenie `NET` | planowany |
 | 4 | Pico: dysk systemowy w bibliotece we flashu | planowany |
 
@@ -20,9 +20,12 @@ Postęp:
 
 ```bash
 maszyna fs format psm                        # nowy dysk PSM (1024 KB) z systemem
-maszyna fs put psm sw/psm/hello.asm sw/psm/dump.asm   # programy -> NAZWA.COM
+maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
 maszyna run --disk psm                       # w monitorze: B
 ```
+
+`fs put` asembluje pliki `.asm` do `NAZWA.COM` (tu: `STAT.COM`, `PIP.COM`, `FORMAT.COM`,
+`BASIC.COM`). Przykładowe programy to `sw/psm/hello.asm` i `sw/psm/dump.asm`.
 
 ```text
 > B
@@ -30,9 +33,11 @@ Start od $C000
 
 PS/M 1.0 dla Maszyny 6809, programy: 44 KB
 A>DIR
-A: HELLO    COM : DUMP     COM
-A>HELLO
-Witaj w PS/M!
+A: STAT     COM : PIP      COM : FORMAT   COM : BASIC    COM
+A>FORMAT B: DANE 256
+Utworzyc dysk DANE (256 KB) w napedzie B: (T/N)? T
+Dysk B: sformatowany, na pliki: 236 KB
+A>PIP B:=*.COM
 ```
 
 Pliki między PC a dyskiem przenosi `maszyna fs`:
@@ -65,6 +70,51 @@ Pliki między PC a dyskiem przenosi `maszyna fs`:
 Wzorce: `?` – dowolny znak, `*` – dowolna reszta nazwy lub typu. Nieznane polecenie
 system powtarza ze znakiem zapytania (`FOO?`), jak CP/M. Ctrl+C na początku linii
 wykonuje gorący start (powrót do `A>` z ponownym odczytem katalogów).
+
+### Programy narzędziowe
+
+**STAT** – wolne miejsce, pliki i biblioteka dysków:
+
+| polecenie | działanie |
+|---|---|
+| `STAT` | wolne miejsce na używanych dyskach: `A: wolne 418 KB z 496 KB` |
+| `STAT d:` | wolne miejsce na dysku d: |
+| `STAT [d:]wzorzec` | pliki: liczba rekordów, zajęte KB, atrybuty (`R/O`, `R/W`, `(SYS)`) |
+| `STAT wzorzec $R/O` | pliki tylko do odczytu (`$R/W` – znów do zapisu) |
+| `STAT wzorzec $SYS` | pliki systemowe, ukryte w `DIR` (`$DIR` – zwykłe) |
+| `STAT DSK:` | dyski w bibliotece (nazwa, rozmiar, napęd, etykieta) i zawartość napędów |
+| `STAT d:=NAZWA` | podłącza dysk z biblioteki do napędu B:-D: |
+| `STAT d:=` | odłącza dysk od napędu |
+| `STAT DEL:NAZWA` | usuwa dysk z biblioteki (pyta o zgodę; dysk nie może być podłączony) |
+
+Napędu A: (dysku z systemem) `STAT` nie zmienia.
+
+**PIP** – kopiowanie plików: `PIP cel=źródło`.
+
+| przykład | działanie |
+|---|---|
+| `PIP B:=*.COM` | wszystkie pliki `.COM` z bieżącego dysku na B:, pod tymi samymi nazwami |
+| `PIP B:=A:*.*` | cały dysk A: na B: |
+| `PIP KOPIA.TXT=TEKST.TXT` | kopia pod inną nazwą |
+| `PIP B:NOWY.BAS=C:STARY.BAS` | kopia między dyskami ze zmianą nazwy |
+
+Źródło może zawierać `*` i `?`, cel – sam dysk albo nazwę (dla jednego pliku). PIP kopiuje
+przez bufor 40 KB, więc pliki dowolnej wielkości; gdy na dysku docelowym zabraknie miejsca,
+niepełna kopia jest usuwana.
+
+**FORMAT** – nowy dysk PS/M:
+
+| polecenie | działanie |
+|---|---|
+| `FORMAT d:` | formatuje dysk w napędzie d: (etykieta zostaje); pyta o zgodę |
+| `FORMAT d: NAZWA [KB]` | tworzy dysk w bibliotece (domyślnie 1024 KB, najwyżej 4096), podłącza go do d: i formatuje |
+
+Na dysk trafia system z pamięci, więc każdy sformatowany dysk jest startowy. Odpowiedź na
+pytanie `(T/N)?` zatwierdza się Enterem.
+
+**BASIC** – `BASIC.COM` uruchomiony z `A>` zapisuje programy do plików: `SAVE "GRA"`,
+`LOAD "GRA"` (plik `GRA.BAS`), `FILES`, `KILL "GRA"`; `BYE` wraca do `A>`
+(zob. [BASIC.md](BASIC.md#pod-systemem-psm)).
 
 ## 3. Pamięć
 
@@ -120,6 +170,8 @@ Stałe adresy: `$C000` zimny start, `$C003` gorący start (`WBOOT`), `$C006` `BD
 | 34 | zapisz rekord swobodnie | jak 33 | A = 0, 2 dysk pełny, 6 |
 | 35 | rozmiar pliku | X = FCB | numer rekordu za końcem w bajtach 33-35 |
 | 36 | numer rekordu bieżącego | X = FCB | bajty 33-35 |
+| 46 | wolne miejsce (jak w CP/M 3) | A = dysk 0-3 | D = wolne KB; w DMA: wolne rekordy (3 B), liczba bloków (2 B) |
+| 152 | analiza nazwy pliku (jak w CP/M 3) | X = [adres tekstu][adres FCB] | FCB wypełniony, D = adres za nazwą |
 
 Różnice wobec CP/M: liczby 16-bitowe zapisywane są od starszego bajtu (jak w 6809), także
 numer rekordu swobodnego (bajt 33 = najstarszy, 34-35 = numer); funkcje 17/18 kopiują do DMA

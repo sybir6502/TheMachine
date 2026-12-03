@@ -48,8 +48,8 @@ after the program.
 | `RUN` | run the program (clears variables) |
 | `LIST` / `LIST n` / `LIST n,` / `LIST n,m` | whole program / line n / from n / from n to m |
 | `NEW` | delete the program |
-| `SAVE n` / `LOAD n` | save or load the program in slot n (0-9) on the disk in the drive selected with `DRIVE` (`LOAD` ends the line) |
-| `BYE` | return to the monitor |
+| `SAVE n` / `LOAD n` | save or load the program in slot n (0-9) on the disk in the drive selected with `DRIVE` (`LOAD` ends the line); under PS/M: `SAVE "name"` / `LOAD "name"` – a file (see [Under PS/M](#under-psm)) |
+| `BYE` | return to the monitor (under PS/M – to `A>`) |
 
 ## Statements
 
@@ -149,6 +149,25 @@ Names and labels may be string expressions, e.g. `MOUNT N$, D`.
 `SAVE n` stores the program in slot n: sectors 128+64·n to 191+64·n of the selected drive.
 The header sector contains `"BP"` and the program length. A 1 MB disk holds all
 10 slots; a smaller one only those that do not go past its end.
+
+### Under PS/M
+
+BASIC stored on a PS/M disk as `BASIC.COM` (`maszyna fs put DISK sw/basic.asm`) and started from
+the `A>` prompt detects the system and keeps programs in files:
+
+| command | effect |
+|---|---|
+| `SAVE "name"` | saves the program to `NAME.BAS` on the current drive (an old file is replaced) |
+| `LOAD "name"` | loads a program from a file |
+| `FILES` / `FILES "pattern"` | lists files, e.g. `FILES "*.BAS"`, `FILES "B:*.*"` (system files hidden) |
+| `KILL "name"` | deletes a file (`*` and `?` allowed) |
+| `BYE` | back to `A>` |
+
+A name may include a drive and a type: `SAVE "B:GAME"`, `LOAD "DEMO.TXT"`; without a type –
+`.BAS`. The file has a header record (`"BP"` and the program length) followed by the program
+text. After `MOUNT`, `UNMOUNT` and `LABEL` the system reads directories again. Outside PS/M,
+`FILES` and `KILL` report `?TYLKO POD PS/M` (only under PS/M). Other errors: `?ZLA NAZWA PLIKU`
+(bad file name), `?BRAK PLIKU` (no file), `?DYSK PELNY` (disk full).
 
 ## Graphics
 

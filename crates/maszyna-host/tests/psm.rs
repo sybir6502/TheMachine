@@ -267,3 +267,118 @@ BYE
     assert!(!fs.exists("DRUGI.BAS"));
 }
 
+
+/// STAT, PIP i FORMAT na bibliotece dysków: nowy dysk, kopiowanie (także pliku większego
+/// niż bufor PIP), atrybuty, podłączanie i usuwanie dysków.
+#[test]
+fn stat_pip_format() {
+    use maszyna_host::disk::DiskLibrary;
+    let dir = std::env::temp_dir().join(format!("maszyna-test-psm2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut lib = DiskLibrary::open(&dir).unwrap();
+    let sys = lib.create("sys", 512, "").unwrap();
+    let mut img = system_disk(512);
+    let big: Vec<u8> = (0..60 * 1024).map(|i| (i * 13 % 251) as u8).collect();
+    {
+        let mut fs = PsmFs::open(&mut img).unwrap();
+        for p in ["stat", "pip", "format"] {
+            fs.write(&format!("{}.COM", p.to_uppercase()), &com(&format!("{p}.asm"))).unwrap();
+        }
+        fs.write("TEKST.TXT", b"Ala ma kota\n").unwrap();
+        fs.write("DUZY.BIN", &big).unwrap();
+    }
+    std::fs::write(&sys.path, &img).unwrap();
+    lib.mount(0, "sys").unwrap();
+
+    let input = "B
+STAT
+FORMAT B: DANE 256
+T
+STAT DSK:
+PIP B:=*.COM
+PIP B:KOPIA.TXT=TEKST.TXT
+PIP B:=DUZY.BIN
+PIP HELLO.COM=A:HELLO.COM
+PIP X.COM=BRAK.COM
+PIP B:X.COM=*.COM
+STAT B:HELLO.COM $R/O
+STAT B:DUMP.COM $SYS
+DIR B:
+STAT B:*.*
+ERA B:HELLO.COM
+STAT C:=DANE
+STAT B:=
+STAT C:=DANE
+STAT A:=DANE
+FORMAT D: TMP 64
+T
+PIP D:=C:KOPIA.TXT
+DIR D:
+FORMAT D:
+N
+FORMAT D:
+T
+DIR D:
+STAT DEL:TMP
+T
+STAT D:=
+STAT DEL:TMP
+T
+STAT DSK:
+STAT
+BYE
+Q
+";
+    let mut ram = vec![0u8; 256 * 1024];
+    let out = {
+        let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, 2_000_000);
+        let r = m.run(600_000_000);
+        let out = m.sys.terminal.host.output_text();
+        assert_eq!(r, StopReason::Exit(0), "{out}");
+        out
+    };
+    for s in [
+        "A>STAT\r\nA: wolne 418 KB z 496 KB\r\n",
+        "(T/N)? T\r\nDysk B: sformatowany, na pliki: 236 KB\r\nA>STAT DSK:\r\nDyski w bibliotece:\r\nDANE              256 KB B:  DANE\r\nSYS               512 KB A:  System\r\n",
+        "A:FORMAT.COM -> B:FORMAT.COM\r\nA>",
+        "Nie mozna kopiowac pliku na niego samego",
+        "A>PIP X.COM=BRAK.COM\r\nBrak pliku",
+        "Wiele plikow",
+        "B:HELLO.COM -> $R/O",
+        "B: HELLO    COM : STAT     COM : PIP      COM : FORMAT   COM\r\nB: KOPIA    TXT : DUZY     BIN\r\n",
+        "     1     2  R/O  B:HELLO.COM",
+        "     2     2  R/W  B:DUMP.COM  (SYS)",
+        "   480    60  R/W  B:DUZY.BIN\r\nB: wolne 162 KB z 240 KB",
+        "Blad BDOS na B: TYLKO DO ODCZYTU",
+        "A>STAT C:=DANE\r\nDysk jest podlaczony",
+        "C: = DANE",
+        "Dysku A: nie mozna zmienic",
+        "A>DIR D:\r\nD: KOPIA    TXT\r\n",
+        "Formatowac dysk D: (TMP)? Wszystkie pliki zostana usuniete (T/N) N\r\nA>FORMAT D:",
+        "(T/N) T\r\nDysk D: sformatowany, na pliki: 44 KB\r\nA>DIR D:\r\nBrak pliku",
+        "A>STAT DEL:TMP\r\nUsunac dysk TMP z biblioteki (T/N)? T\r\nDysk jest podlaczony",
+        "Usuniety\r\nA>STAT DSK:\r\nDyski w bibliotece:\r\nDANE              256 KB C:  DANE\r\nSYS ",
+        "D: (pusty)\r\nA>STAT\r\nA: wolne 418 KB z 496 KB\r\nA>BYE",
+    ] {
+        assert!(out.contains(s), "brak {s:?} w:\n{out}");
+    }
+
+    // dysk utworzony przez FORMAT: startowy, z plikami skopiowanymi przez PIP
+    let mut dane = std::fs::read(dir.join("DANE.img")).unwrap();
+    assert_eq!(&dane[0..8], &[b'M', b'9', 0xC0, 0, 0xC0, 0, 0, 12]);
+    assert_eq!(&dane[512..512 + psm::PSM_SYSTEM.len()], psm::PSM_SYSTEM);
+    let (boot, _) = run(&mut dane, "B\nDIR *.TXT\nBYE\nQ\n", |_| {});
+    assert!(boot.contains("PS/M 1.0 dla Maszyny 6809") && boot.contains("A: KOPIA    TXT"), "{boot}");
+    let fs = PsmFs::open(&mut dane).unwrap();
+    assert_eq!(fs.label(), "DANE");
+    assert_eq!(fs.read("DUZY.BIN").unwrap(), big);
+    assert_eq!(psm::trim_text(fs.read("KOPIA.TXT").unwrap()), b"Ala ma kota\n");
+    let pip = com("pip.asm");
+    assert_eq!(fs.read("PIP.COM").unwrap()[..pip.len()], pip[..]);
+    let files = fs.list();
+    let f = |n: &str| files.iter().find(|f| f.name == n).unwrap().clone();
+    assert!(f("HELLO.COM").read_only && !f("HELLO.COM").system);
+    assert!(f("DUMP.COM").system && !f("DUMP.COM").read_only);
+    assert!(!dir.join("TMP.img").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

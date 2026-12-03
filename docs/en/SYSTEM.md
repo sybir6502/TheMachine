@@ -12,7 +12,7 @@ Progress:
 | stage | scope | status |
 |---|---|---|
 | 1 | disk format, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), `.COM` programs, `maszyna fs` on the PC | **done** |
-| 2 | programs: `STAT` (free space, disk library), `PIP` (copying), `FORMAT`, `BASIC.COM` saving to files | planned |
+| 2 | programs: `STAT` (free space, disk library), `PIP` (copying), `FORMAT`, `BASIC.COM` saving to files | **done** |
 | 3 | network: `SERWER.COM` (sector server), network drives E:-H:, the `NET` command | planned |
 | 4 | Pico: a system disk in the flash disk library | planned |
 
@@ -20,9 +20,12 @@ Progress:
 
 ```bash
 maszyna fs format psm                        # new PSM disk (1024 KB) with the system
-maszyna fs put psm sw/psm/hello.asm sw/psm/dump.asm   # programs -> NAME.COM
+maszyna fs put psm sw/psm/stat.asm sw/psm/pip.asm sw/psm/format.asm sw/basic.asm
 maszyna run --disk psm                       # in the monitor: B
 ```
+
+`fs put` assembles `.asm` files to `NAME.COM` (here: `STAT.COM`, `PIP.COM`, `FORMAT.COM`,
+`BASIC.COM`). Sample programs: `sw/psm/hello.asm` and `sw/psm/dump.asm`.
 
 ```text
 > B
@@ -30,10 +33,15 @@ Start od $C000
 
 PS/M 1.0 dla Maszyny 6809, programy: 44 KB
 A>DIR
-A: HELLO    COM : DUMP     COM
-A>HELLO
-Witaj w PS/M!
+A: STAT     COM : PIP      COM : FORMAT   COM : BASIC    COM
+A>FORMAT B: DANE 256
+Utworzyc dysk DANE (256 KB) w napedzie B: (T/N)? T
+Dysk B: sformatowany, na pliki: 236 KB
+A>PIP B:=*.COM
 ```
+
+(`Utworzyc dysk … (T/N)?` – create disk … (Y/N)?; `sformatowany, na pliki` – formatted,
+space for files.)
 
 `maszyna fs` moves files between the PC and a disk:
 
@@ -67,6 +75,51 @@ echoed with a question mark (`FOO?`), as in CP/M. Ctrl+C at the start of a line 
 start (back to `A>`, directories read again). Messages are in Polish (`Brak pliku` = no
 file, `Zly argument` = bad argument, `Plik juz istnieje` = file exists, `Katalog pelny` =
 directory full, `Brak miejsca na dysku` = disk full, `Za malo pamieci` = not enough memory).
+
+### Utility programs
+
+**STAT** – free space, files and the disk library:
+
+| command | effect |
+|---|---|
+| `STAT` | free space on the drives in use: `A: wolne 418 KB z 496 KB` (free 418 KB of 496 KB) |
+| `STAT d:` | free space on drive d: |
+| `STAT [d:]pattern` | files: number of records, KB used, attributes (`R/O`, `R/W`, `(SYS)`) |
+| `STAT pattern $R/O` | make files read-only (`$R/W` – writable again) |
+| `STAT pattern $SYS` | make files system files, hidden from `DIR` (`$DIR` – normal) |
+| `STAT DSK:` | disks in the library (name, size, drive, label) and the contents of the drives |
+| `STAT d:=NAME` | mounts a library disk in drive B:-D: |
+| `STAT d:=` | unmounts the disk in a drive |
+| `STAT DEL:NAME` | deletes a disk from the library (asks first; the disk must not be mounted) |
+
+`STAT` does not change drive A: (the system disk).
+
+**PIP** – copying files: `PIP destination=source`.
+
+| example | effect |
+|---|---|
+| `PIP B:=*.COM` | all `.COM` files from the current drive to B:, with the same names |
+| `PIP B:=A:*.*` | the whole of drive A: to B: |
+| `PIP KOPIA.TXT=TEKST.TXT` | a copy under another name |
+| `PIP B:NOWY.BAS=C:STARY.BAS` | a copy between drives with a new name |
+
+The source may contain `*` and `?`; the destination is a drive alone or a name (for one
+file). PIP copies through a 40 KB buffer, so files of any size work; if the destination disk
+fills up, the incomplete copy is deleted.
+
+**FORMAT** – a new PS/M disk:
+
+| command | effect |
+|---|---|
+| `FORMAT d:` | formats the disk in drive d: (the label stays); asks first |
+| `FORMAT d: NAME [KB]` | creates a library disk (default 1024 KB, at most 4096), mounts it in d: and formats it |
+
+The system is copied from memory, so every formatted disk is bootable. The answer to a
+`(T/N)?` question (T = yes, N = no) is confirmed with Enter.
+
+**BASIC** – `BASIC.COM` started from `A>` keeps programs in files: `SAVE "GAME"`,
+`LOAD "GAME"` (file `GAME.BAS`), `FILES`, `KILL "GAME"`; `BYE` returns to `A>`
+(see [BASIC.md](BASIC.md#under-psm)).
 
 ## 3. Memory
 
@@ -122,6 +175,8 @@ Fixed addresses: `$C000` cold start, `$C003` warm start (`WBOOT`), `$C006` `BDOS
 | 34 | write random | as 33 | A = 0, 2 disk full, 6 |
 | 35 | file size | X = FCB | record number past the end in bytes 33-35 |
 | 36 | current record number | X = FCB | bytes 33-35 |
+| 46 | free space (as in CP/M 3) | A = drive 0-3 | D = free KB; in DMA: free records (3 B), number of blocks (2 B) |
+| 152 | parse a file name (as in CP/M 3) | X = [text address][FCB address] | FCB filled in, D = address after the name |
 
 Differences from CP/M: 16-bit numbers are stored high byte first (as on the 6809), including
 the random record number (byte 33 = highest, 34-35 = number); functions 17/18 copy one entry

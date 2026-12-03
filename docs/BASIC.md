@@ -45,8 +45,8 @@ Zmiana programu kasuje zmienne i tablice, bo tablice leżą w pamięci zaraz za 
 | `RUN` | uruchom program (zeruje zmienne) |
 | `LIST` / `LIST n` / `LIST n,` / `LIST n,m` | całość / linia n / od n / od n do m |
 | `NEW` | usuń program |
-| `SAVE n` / `LOAD n` | zapisz lub wczytaj program w slocie n (0-9) na dysku w napędzie wybranym przez `DRIVE` (`LOAD` kończy linię) |
-| `BYE` | powrót do monitora |
+| `SAVE n` / `LOAD n` | zapisz lub wczytaj program w slocie n (0-9) na dysku w napędzie wybranym przez `DRIVE` (`LOAD` kończy linię); pod PS/M: `SAVE "nazwa"` / `LOAD "nazwa"` – plik (zob. [Pod systemem PS/M](#pod-systemem-psm)) |
+| `BYE` | powrót do monitora (pod PS/M – do `A>`) |
 
 ## Instrukcje
 
@@ -146,6 +146,24 @@ Nazwy i etykiety mogą być wyrażeniami tekstowymi, np. `MOUNT N$, D`.
 `SAVE n` zapisuje program w slocie n: sektory 128+64·n do 191+64·n wybranego napędu.
 Sektor nagłówka zawiera `"BP"` i długość programu. Na dysku 1 MB mieszczą się wszystkie
 10 slotów, na mniejszym tylko te, które nie wychodzą za jego koniec.
+
+### Pod systemem PS/M
+
+BASIC zapisany na dysku PS/M jako `BASIC.COM` (`maszyna fs put DYSK sw/basic.asm`) i uruchomiony
+z wiersza poleceń `A>` rozpoznaje system i zapisuje programy do plików:
+
+| polecenie | działanie |
+|---|---|
+| `SAVE "nazwa"` | zapisuje program do pliku `NAZWA.BAS` na bieżącym dysku (stary plik jest zastępowany) |
+| `LOAD "nazwa"` | wczytuje program z pliku |
+| `FILES` / `FILES "wzorzec"` | lista plików, np. `FILES "*.BAS"`, `FILES "B:*.*"` (bez plików systemowych) |
+| `KILL "nazwa"` | usuwa plik (dozwolone `*` i `?`) |
+| `BYE` | powrót do `A>` |
+
+Nazwa może zawierać dysk i typ: `SAVE "B:GRA"`, `LOAD "DEMO.TXT"`; bez typu – `.BAS`.
+Plik ma rekord nagłówka (`"BP"` i długość programu), a za nim tekst programu. Po `MOUNT`,
+`UNMOUNT` i `LABEL` system czyta katalogi od nowa. Poza PS/M `FILES` i `KILL` zgłaszają
+`?TYLKO POD PS/M`. Inne błędy: `?ZLA NAZWA PLIKU`, `?BRAK PLIKU`, `?DYSK PELNY`.
 
 ## Grafika
 
