@@ -27,13 +27,17 @@ fn system_disk(kb: usize) -> Vec<u8> {
 
 /// Uruchamia Maszynę (monitor: B) z dyskiem w napędzie 0; zwraca wyjście i RAM.
 fn run(img: &mut [u8], input: &str, prefill: impl FnOnce(&mut [u8])) -> (String, Vec<u8>) {
+    run_until(img, input, prefill, StopReason::Exit(0))
+}
+
+fn run_until(img: &mut [u8], input: &str, prefill: impl FnOnce(&mut [u8]), stop: StopReason) -> (String, Vec<u8>) {
     let mut ram = vec![0u8; 256 * 1024];
     prefill(&mut ram);
     let out = {
         let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), RamDisk { data: img }, 2_000_000);
-        let r = m.run(300_000_000);
+        let r = m.run(if stop == StopReason::Budget { 60_000_000 } else { 300_000_000 });
         let out = m.sys.terminal.host.output_text();
-        assert_eq!(r, StopReason::Exit(0), "{out}");
+        assert_eq!(r, stop, "{out}");
         out
     };
     (out, ram)
@@ -232,3 +236,34 @@ fn drives_and_random_access() {
     assert!(data[300 * 128..301 * 128].iter().all(|&b| b == b'C'));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn basic_com_files() {
+    let mut img = system_disk(1024);
+    PsmFs::open(&mut img).unwrap().write("BASIC.COM", &com("../basic.asm")).unwrap();
+    let input = "B
+BASIC
+10 PRINT \"ALA MA KOTA\"
+20 PRINT 6*7
+SAVE \"PROG\"
+NEW
+FILES
+LOAD \"PROG\"
+RUN
+SAVE \"DRUGI\"
+KILL \"DRUGI\"
+FILES
+LOAD \"BRAK\"
+BYE
+";
+    // BASIC przejmuje czekające klawisze (Ctrl+C), więc BYE kończy skrypt; system czeka na A>
+    let (out, _) = run_until(&mut img, input, |_| {}, StopReason::Budget);
+    assert!(out.contains("RUN\r\nALA MA KOTA\r\n42\r\n"), "{out}");
+    assert!(out.contains("FILES\r\nHELLO.COM     DUMP.COM      BASIC.COM     PROG.BAS"), "{out}");
+    assert!(out.contains("LOAD \"BRAK\"\r\n?BRAK PLIKU"), "{out}");
+    assert!(out.ends_with("BYE\r\n\r\nA>"), "{out}");
+    let fs = PsmFs::open(&mut img).unwrap();
+    assert!(fs.exists("PROG.BAS"));
+    assert!(!fs.exists("DRUGI.BAS"));
+}
+

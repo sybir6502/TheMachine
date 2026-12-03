@@ -10,6 +10,8 @@
 ;  Dyski:
 ;    DISKS  DRIVES  DRIVE d  MOUNT n$,d  UNMOUNT d  MKDISK n$,kb[,e$]
 ;    RMDISK n$  LABEL d,e$
+;  Pod systemem PS/M (BASIC.COM): SAVE n$ / LOAD n$ (pliki NAZWA.BAS),
+;    FILES [wzorzec$]  KILL n$; BYE wraca do A>
 ;  Siec:
 ;    STATION n[,siec$]  STATIONS  NETOPEN p  NETCLOSE p  NETSEND s,p,t$
 ;  Funkcje liczbowe: RND ABS PEEK USR FRE LEN ASC VAL NET
@@ -30,6 +32,8 @@
         INCLUDE "rom.inc"
 
 MEMTOP  EQU $8000       ; koniec obszaru programu
+PSMBDOS EQU $C006       ; PS/M: wywolania systemowe
+PSMWB   EQU $C003       ; PS/M: goracy start
 STACKT  EQU $0800       ; szczyt stosu
 SLOT2   EQU MMU+2       ; rejestr MMU okna $8000
 SAVEMAG EQU $4250       ; "BP" - sygnatura zapisanego programu
@@ -47,7 +51,14 @@ HLEN    EQU 80          ; miejsce na jedno polecenie (78 znakow + 0)
 ; =====================================================================
 ;  Start i petla glowna
 ; =====================================================================
-COLD    LDS #STACKT
+COLD    CLR PSMFLG      ; uruchomiony przez PS/M? (CCP: X=$0080, BDOS pod $C006)
+        CMPX #$0080
+        BNE COLD1
+        LDA PSMBDOS
+        CMPA #$7E       ; JMP
+        BNE COLD1
+        INC PSMFLG
+COLD1   LDS #STACKT
         LDX #MBANNER
         JSR PUTSX
         LDD #12345
@@ -542,12 +553,17 @@ S_NEW   JSR DONEW
 
 S_BYE   LDA #2          ; standardowe mapowanie okna 2
         STA SLOT2
-        CLR DSEL        ; monitor uzywa napedu 0
         JSR SNDOFF
+        TST PSMFLG
+        BEQ BYE1
+        JMP PSMWB       ; powrot do A>
+BYE1    CLR DSEL        ; monitor uzywa napedu 0
         JMP WARM
 
 ; SAVE n - zapis programu w slocie n na dysku
-S_SAVE  JSR SLOTLBA
+S_SAVE  TST PSMFLG
+        LBNE F_SAVE
+        JSR SLOTLBA
         LDD PROGEND
         SUBD #PROGST
         CMPD #MAXSAVE
@@ -572,7 +588,9 @@ SV1     CMPX PROGEND
 SV2     JMP NEXTST
 
 ; LOAD n - wczytanie programu ze slotu n
-S_LOAD  JSR SLOTLBA
+S_LOAD  TST PSMFLG
+        LBNE F_LOAD
+        JSR SLOTLBA
         LDX #DBUF
         LDD SLBA
         JSR DREAD
@@ -1574,6 +1592,323 @@ DKE1    ASLB
         LDX ,X
         JMP ERROR
 
+; po zmianie dyskow w napedach PS/M musi przeczytac katalogi od nowa
+DSKDONE TST PSMFLG
+        LBEQ NEXTST
+        LDB #13
+        JSR PSMBDOS
+        JMP NEXTST
+
+; =====================================================================
+;  Pliki pod systemem PS/M
+; =====================================================================
+; SAVE nazwa$ - program do pliku (rekord 0: "BP" + dlugosc, dalej tekst)
+F_SAVE  JSR FNAME
+        LDX #BFCB
+        LDB #19         ; usun stary
+        JSR PSMBDOS
+        LDX #BFCB
+        LDB #22         ; utworz
+        JSR PSMBDOS
+        TSTA
+        LBMI ERRDFUL
+        LDX #DBUF
+        LDB #128
+PFS1     CLR ,X+
+        DECB
+        BNE PFS1
+        LDD #SAVEMAG
+        STD DBUF
+        LDD PROGEND
+        SUBD #PROGST
+        STD DBUF+2
+        LDX #DBUF
+        BSR FWREC
+        LDX #PROGST
+PFS2     CMPX PROGEND
+        BHS PFS3
+        BSR FWREC
+        LEAX 128,X
+        BRA PFS2
+PFS3     LDX #BFCB
+        LDB #16         ; zamknij
+        JSR PSMBDOS
+        BSR FDMA0
+        JMP NEXTST
+
+; zapisz rekord spod X (X zachowany)
+FWREC   PSHS X
+        LDB #26
+        JSR PSMBDOS
+        LDX #BFCB
+        LDB #21
+        JSR PSMBDOS
+        PULS X
+        TSTA
+        BEQ FDMA9
+        LDX #BFCB       ; dysk pelny: zamknij to, co jest
+        LDB #16
+        JSR PSMBDOS
+        BSR FDMA0
+        JMP ERRDFUL
+
+FDMA0   LDX #$0080      ; domyslny bufor DMA systemu
+        LDB #26
+        JSR PSMBDOS
+FDMA9   RTS
+
+; czytaj rekord do X (X zachowany) -> A=0 ok
+FRREC   PSHS X
+        LDB #26
+        JSR PSMBDOS
+        LDX #BFCB
+        LDB #20
+        JSR PSMBDOS
+        PULS X,PC
+
+; LOAD nazwa$
+F_LOAD  JSR FNAME
+        LDX #BFCB
+        LDB #15         ; otworz
+        JSR PSMBDOS
+        TSTA
+        LBMI ERRNOF
+        LDX #DBUF
+        BSR FRREC
+        TSTA
+        BNE FLBAD
+        LDD DBUF
+        CMPD #SAVEMAG
+        BNE FLBAD
+        LDD DBUF+2
+        CMPD #MEMTOP-PROGST
+        BHI FLBAD
+        ADDD #PROGST
+        STD LEND
+        LDX #PROGST
+PFL1     CMPX LEND
+        BHS PFL2
+        BSR FRREC
+        TSTA
+        BNE FLBAD
+        LEAX 128,X
+        BRA PFL1
+PFL2     BSR FDMA0
+        LDD LEND
+        STD PROGEND
+        JSR CLRVARS
+        JMP READY
+FLBAD   BSR FDMA0
+        JSR DONEW
+        JMP ERRNOPR
+
+; KILL nazwa$ - usuwa plik
+S_KILL  TST PSMFLG
+        LBEQ ERRNOPSM
+        JSR SEXPR
+        CLRB
+        JSR MKFCB
+        LDX #BFCB
+        LDB #19
+        JSR PSMBDOS
+        TSTA
+        LBMI ERRNOF
+        JMP NEXTST
+
+; FILES [wzorzec$] - lista plikow (domyslnie wszystkie na biezacym dysku)
+S_FILES TST PSMFLG
+        LBEQ ERRNOPSM
+        JSR SKIPSP
+        TSTA
+        BEQ FI0
+        CMPA #':'
+        BEQ FI0
+        JSR SEXPR
+        LDB #1          ; wolno * i ?
+        JSR MKFCB
+        BRA FI1
+FI0     LDX #MALL
+        LDB #1
+        JSR MKFCB
+FI1     CLR BFCB+12
+        LDX #DBUF
+        LDB #26
+        JSR PSMBDOS
+        CLR DIDX
+        LDB #17         ; szukaj pierwszego
+FI2     LDX #BFCB
+        JSR PSMBDOS
+        TSTA
+        BMI FI9
+        LDA DBUF+10     ; plik systemowy - ukryty
+        BMI FI5
+        INC DIDX
+        LDX #DBUF+1
+        LDB #8
+FI3     LDA ,X+
+        ANDA #$7F
+        CMPA #' '
+        BEQ FI3A
+        JSR OUTCH
+FI3A    DECB
+        BNE FI3
+        LDA #'.'
+        JSR OUTCH
+        LDB #3
+FI4     LDA ,X+
+        ANDA #$7F
+        JSR OUTCH
+        DECB
+        BNE FI4
+        LDB COL         ; kolumny co 14 znakow
+        ADDB #13
+        CMPB #64
+        BHS FI4B
+        LDA #' '
+FI4A    JSR OUTCH
+        LDB COL
+        CMPB #14
+        BEQ FI5
+        CMPB #28
+        BEQ FI5
+        CMPB #42
+        BEQ FI5
+        CMPB #56
+        BEQ FI5
+        BRA FI4A
+FI4B    JSR NEWLINE
+FI5     LDB #18         ; szukaj nastepnego
+        BRA FI2
+FI9     JSR FDMA0
+        TST COL
+        BEQ FI10
+        JSR NEWLINE
+FI10    TST DIDX
+        LBNE NEXTST
+        LDX #MPUSTY
+        JSR PUTSX
+        JSR NEWLINE
+        JMP NEXTST
+
+; FNAME: wyrazenie tekstowe -> jednoznaczna nazwa w BFCB (typ domyslny BAS)
+FNAME   JSR SEXPR
+        CLRB
+        JSR MKFCB
+        LDX #BFCB+1
+        LDB #11
+FN1     LDA ,X+
+        CMPA #'?'
+        LBEQ ERRFNAM
+        DECB
+        BNE FN1
+        RTS
+
+; MKFCB: tekst X ([dlugosc][znaki]) -> BFCB: [d:]nazwa[.typ];
+; B=1: wolno * i ?; bez typu - BAS
+MKFCB   PSHS Y          ; Y = wskaznik tekstu programu
+        BSR MKFCB0
+        PULS Y,PC
+MKFCB0  STB FNWILD
+        LDU #BFCB
+        CLR ,U
+        LDB #11
+        LDA #' '
+MF0     STA B,U
+        DECB
+        BNE MF0
+        LDB #12
+MF00    CLR B,U
+        INCB
+        CMPB #36
+        BLO MF00
+        LDB ,X+
+        STB FNLEN
+        CMPB #2
+        BLO MF1
+        LDA 1,X
+        CMPA #':'
+        BNE MF1
+        LDA ,X
+        ANDA #$DF
+        SUBA #'A'
+        CMPA #3
+        LBHI ERRFNAM
+        INCA
+        STA ,U
+        LEAX 2,X
+        DEC FNLEN
+        DEC FNLEN
+MF1     LEAY 1,U
+        LDB #8
+        BSR MFFLD
+        LDA 1,U
+        CMPA #' '
+        LBEQ ERRFNAM    ; pusta nazwa
+        TST FNLEN
+        BEQ MFDEF
+        LDA ,X+
+        DEC FNLEN
+        CMPA #'.'
+        LBNE ERRFNAM
+        LEAY 9,U
+        LDB #3
+        BSR MFFLD
+        TST FNLEN
+        LBNE ERRFNAM
+        RTS
+MFDEF   LDD #$4241      ; "BA"
+        STD 9,U
+        LDA #'S'
+        STA 11,U
+        RTS
+
+; pole nazwy: do B znakow z X do Y (do kropki lub konca tekstu)
+MFFLD   TST FNLEN
+        BEQ MFF9
+        LDA ,X
+        CMPA #'.'
+        BEQ MFF9
+        LEAX 1,X
+        DEC FNLEN
+        CMPA #'*'
+        BEQ MFSTAR
+        CMPA #'a'
+        BLO MFF1
+        CMPA #'z'
+        BHI MFF1
+        SUBA #32
+MFF1    CMPA #' '
+        LBLS ERRFNAM
+        CMPA #':'
+        LBEQ ERRFNAM
+        CMPA #'?'
+        BNE MFF2
+        TST FNWILD
+        LBEQ ERRFNAM
+MFF2    TSTB
+        LBEQ ERRFNAM    ; za dluga
+        STA ,Y+
+        DECB
+        BRA MFFLD
+MFSTAR  TST FNWILD
+        LBEQ ERRFNAM
+        LDA #'?'
+MFS1    TSTB
+        BEQ MFFLD
+        STA ,Y+
+        DECB
+        BRA MFS1
+MFF9    RTS
+
+ERRFNAM LDX #MFNAM
+        JMP ERROR
+ERRNOF  LDX #MNOF
+        JMP ERROR
+ERRDFUL LDX #MDFUL
+        JMP ERROR
+ERRNOPSM LDX #MNOPSM
+        JMP ERROR
+
 ; DRIVE d - naped dla SAVE i LOAD
 S_DRIVE JSR GETDRV
         STB CURDRV
@@ -1588,14 +1923,14 @@ S_MOUNT JSR CLRREC
         STB DSEL
         LDA #$13
         JSR DISKCMD
-        JMP NEXTST
+        JMP DSKDONE
 
 ; UNMOUNT d - odlacza dysk od napedu
 S_UMNT  JSR GETDRV
         STB DSEL
         LDA #$14
         JSR DISKCMD
-        JMP NEXTST
+        JMP DSKDONE
 
 ; RMDISK nazwa$ - usuwa dysk z biblioteki
 S_RMDSK JSR CLRREC
@@ -1643,7 +1978,7 @@ S_LABEL JSR GETDRV
         JSR STRTOREC
         LDA #$16
         JSR DISKCMD
-        JMP NEXTST
+        JMP DSKDONE
 
 ; DISKS - lista dyskow w bibliotece
 S_DISKS CLR DIDX
@@ -2847,6 +3182,12 @@ STMTAB  FCC "PRINT"
         FCC "SAVE"
         FCB 0
         FDB S_SAVE
+        FCC "FILES"
+        FCB 0
+        FDB S_FILES
+        FCC "KILL"
+        FCB 0
+        FDB S_KILL
         FCC "LOAD"
         FCB 0
         FDB S_LOAD
@@ -3074,6 +3415,17 @@ MKB     FCC " KB"
         FCB 0
 MPUSTY  FCC "(pusty)"
         FCB 0
+MFNAM   FCC "?ZLA NAZWA PLIKU"
+        FCB 0
+MNOF    FCC "?BRAK PLIKU"
+        FCB 0
+MDFUL   FCC "?DYSK PELNY"
+        FCB 0
+MNOPSM  FCC "?TYLKO POD PS/M"
+        FCB 0
+MALL    FCB 3
+        FCC "*.*"
+
 MCLS    FCB 27
         FCC "[2J"
         FCB 27
@@ -3152,6 +3504,10 @@ NARR    RMB 4*26        ; tablice liczbowe: adres, liczba elementow
 SARR    RMB 4*26        ; tablice tekstowe
 SVARS   RMB SSIZE*26    ; zmienne A$-Z$
 DREC    RMB 64          ; rekord opisu dysku (DMA)
+PSMFLG  RMB 1           ; 1 = BASIC dziala pod PS/M
+FNLEN   RMB 1
+FNWILD  RMB 1
+BFCB    RMB 36          ; FCB pliku (PS/M)
 STRSTK  RMB STKSIZE
 STREND  EQU *
         RMB 2           ; zapas na znak konca (VAL)

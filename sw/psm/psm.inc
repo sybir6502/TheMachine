@@ -55,3 +55,7 @@ FCB_AL  EQU 16          ; numery blokow
 FCB_CR  EQU 32          ; biezacy rekord
 FCB_R   EQU 33          ; rekord swobodny (3 bajty, od starszego)
 FCBSIZE EQU 36
+
+; funkcje z CP/M 3
+F_FREE  EQU 46          ; wolne miejsce na dysku A: DMA = [wolne rekordy 3 B][blokow 2 B], D = wolne KB
+F_PARSE EQU 152         ; nazwa pliku: X -> [adres tekstu][adres FCB]; D = adres za nazwa

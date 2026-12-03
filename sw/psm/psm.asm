@@ -111,7 +111,7 @@ BDOSE   PSHS Y,U
         STA ARGA
         STX ARGX
         CMPB #NFUNC
-        BHS BDBAD
+        BHS BDEXT
         LDX #FNTAB
         ASLB
         ABX
@@ -119,6 +119,15 @@ BDOSE   PSHS Y,U
         JSR [,X]
         PULS Y,U,PC
 BDBAD   LDA #$FF
+        PULS Y,U,PC
+BDEXT   LDA ARGA        ; funkcje spoza tablicy (jak w CP/M 3)
+        CMPB #46
+        BNE BDX1
+        JSR F46
+        PULS Y,U,PC
+BDX1    CMPB #152
+        BNE BDBAD
+        JSR F152
         PULS Y,U,PC
 
 FNTAB   FDB WARMB,F1,F2,FNONE,FNONE,FNONE,F6,FNONE      ; 0-7
@@ -275,6 +284,56 @@ F14A    STA CURDRV
         STA ADRV
         JSR LOGIN
         CLRA
+        RTS
+
+; wolne miejsce na dysku A: DMA = [wolne rekordy (3 B)][liczba blokow (2 B)];
+; D = wolne KB
+F46     CMPA #4
+        BLO F46A
+        STA ADRV
+        LDA #E_SEL
+        JMP BDERR
+F46A    STA ADRV
+        JSR LOGIN
+        LDD #0
+        STD TMP2
+F46B    JSR BLKOK
+        BCC F46D
+        PSHS D
+        JSR BITPOS
+        BITA ,X
+        BNE F46C
+        LDD TMP2
+        ADDD #1
+        STD TMP2
+F46C    PULS D
+        ADDD #1
+        BRA F46B
+F46D    LDX DMA
+        STD 3,X         ; liczba blokow
+        LDD TMP2
+        ASLB
+        ROLA
+        ASLB
+        ROLA
+        ASLB
+        ROLA
+        ASLB
+        ROLA
+        CLR ,X
+        STD 1,X         ; wolne rekordy
+        LDD TMP2
+        ASLB
+        ROLA
+        RTS
+
+; analiza nazwy pliku: X -> [adres tekstu][adres FCB];
+; -> D = adres za nazwa (na znaku konczacym)
+F152    LDX ARGX
+        LDU ,X
+        LDX 2,X
+        JSR PARSE
+        TFR U,D
         RTS
 
 F24     LDB LOGINV
