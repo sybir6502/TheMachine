@@ -14,7 +14,7 @@ Progress:
 | 1 | disk format, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), `.COM` programs, `maszyna fs` on the PC | **done** |
 | 2 | programs: `STAT` (free space, disk library), `PIP` (copying), `FORMAT`, `BASIC.COM` saving to files | **done** |
 | 3 | network: `SERWER.COM` (sector server), network drives E:, F:, the `NET` command | **done** |
-| 4 | Pico: a system disk in the flash disk library | planned |
+| 4 | Pico: a `PSM` system disk and a `BAZA` disk in the flash disk library, `B NAME` in the monitor | **done** |
 
 ## 1. Quick start (PC)
 
@@ -56,6 +56,29 @@ space for files.)
 
 `DISK` is a name from the library (`./dyski`) or a path to an image. `--lib` works as with
 `maszyna disk`.
+
+### Raspberry Pi Pico
+
+The Pico firmware has two built-in PS/M disks in its flash disk library (next to the BASIC
+disk):
+
+| disk | size | files |
+|---|---|---|
+| `PSM` | 384 KB | `STAT.COM`, `PIP.COM`, `FORMAT.COM`, `DUMP.COM`, `HELLO.COM`, `BASIC.COM` |
+| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, the sample database `KLIENCI.DBF` (bootable with PS/M) |
+
+In the monitor, `B PSM` or `B BAZA` mounts the disk in drive 0 and boots PS/M from it
+(`SERWER.COM` and `NET` are left out – the Pico has no network). Other library disks are
+mounted with `STAT` (`STAT B:=DATA`), new ones are created with `FORMAT B: DATA 256`. After a
+power cycle drive 0 holds the BASIC disk again.
+
+Both disk images are built with the firmware (`pico/build.rs`, the
+`maszyna_core::devices::psmfs` module) and take only their written part of the program (about
+40 KB each). The disk is created on first start. After flashing a **new firmware version**
+the system and the files shipped with the firmware are refreshed: a file that changed or is
+missing is written again; user files and the label stay. This happens only once after an
+update (an image checksum in sector 0), so a system file the user changed or deleted comes
+back only with the next firmware version.
 
 ## 2. Built-in commands (CCP)
 
@@ -208,7 +231,8 @@ bad sector; also `BRAK DYSKU` – no disk, `NIE SFORMATOWANY` – not formatted,
 | 32- | blocks: block *n* = sectors 32+4*n* .. 35+4*n* |
 
 Parameters in sector 0: `$30-$33` = `PSM1`, `$34-$35` = first block sector (32),
-`$36-$37` = number of blocks, `$38` = number of directory blocks (2).
+`$36-$37` = number of blocks, `$38` = number of directory blocks (2), `$3C-$3F` = checksum
+of a disk image built into firmware (0 on ordinary disks).
 
 The **directory** occupies blocks 0-1: 128 entries of 32 bytes:
 

@@ -11,7 +11,8 @@
 ;    M [okno strona]   MMU: pokaz / przypisz strone 16 KB do okna 0-3
 ;    L lba adr         odczyt sektora z dysku pod adres
 ;    W lba adr         zapis sektora z adresu na dysk
-;    B                 start systemu z dysku (sektor 0)
+;    B [nazwa]         start systemu z dysku (sektor 0); z nazwa: najpierw
+;                      podlacza dysk z biblioteki do napedu 0
 ;    I                 informacje o maszynie
 ;    N [nr [siec]]     numer stacji i nazwa sieci
 ;    C                 kontynuacja programu przerwanego Ctrl+B (NMI) lub SWI
@@ -38,6 +39,7 @@ TSTAT   EQU $FF10
 TDATA   EQU $FF11
 DCMD    EQU $FF20
 DLBA    EQU $FF21
+DSEL    EQU $FF2A
 DDMA    EQU $FF25
 DSIZE   EQU $FF27
 NVADR   EQU $FF52       ; pamiec ustawien: numer bajtu
@@ -295,9 +297,39 @@ LBAADR  JSR GETHEX
         LDD LBA
         RTS
 
-; B - start z dysku
+; B [nazwa] - start z dysku (z nazwa: dysk z biblioteki do napedu 0)
 ;  Sektor 0: "M9", adres ladowania, adres startu, liczba sektorow (od LBA 1)
-CMD_B   LDX #SECBUF
+CMD_B   JSR SKIPSP
+        TSTA
+        BEQ CBOOT
+        LDU #SECBUF     ; rekord biblioteki: nazwa, reszta zera
+        LDB #64
+CBZ     CLR ,U+
+        DECB
+        BNE CBZ
+        LDU #SECBUF
+        LDB #15
+CBN     LDA ,X+
+        BEQ CBM
+        CMPA #' '
+        BEQ CBM
+        CMPA #'a'
+        BLO CBN1
+        SUBA #$20
+CBN1    STA ,U+
+        DECB
+        BNE CBN
+CBM     CLR DSEL
+        LDX #SECBUF
+        STX DDMA
+        LDA #$13        ; podlacz do napedu 0
+        STA DCMD
+        LDA DCMD
+        BITA #$40
+        BEQ CBOOT
+        LDX #NODSKM
+        JMP PUTS
+CBOOT   LDX #SECBUF
         LDD #0
         JSR DREAD
         LBCS DSKERR
@@ -697,6 +729,8 @@ NETMSG  FCC ", siec "
 OFFMSG  FCC "brak"
         FCB 13,10,0
 NOBOOTM FCC "Brak sektora startowego"
+        FCB 13,10,0
+NODSKM  FCC "Nie ma takiego dysku albo jest w innym napedzie"
         FCB 13,10,0
 BOOTMSG FCC "Start od $"
         FCB 0
@@ -1507,7 +1541,7 @@ HELPMSG FCC "D [adr [ile]]   zrzut pamieci"
         FCB 13,10
         FCC "W lba adr       zapisz sektor"
         FCB 13,10
-        FCC "B               start z dysku"
+        FCC "B [dysk]        start z dysku (z nazwa: z biblioteki)"
         FCB 13,10
         FCC "I               informacje"
         FCB 13,10

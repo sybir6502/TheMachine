@@ -275,7 +275,10 @@ kodów) kończą się dokładnie na bieżącym. W kodzie trafia, w danych granic
 
 Sektor 0: `"M9"`, adres ładowania (2 B), adres startu (2 B), liczba sektorów programu (2 B),
 wszystko big-endian. Program zajmuje sektory od LBA 1. Polecenie `B` ładuje go
-i wywołuje; `RTS` programu wraca do monitora. Obraz tworzy `maszyna mkdisk --boot`.
+i wywołuje; `RTS` programu wraca do monitora. `B NAZWA` najpierw podłącza dysk o tej nazwie
+z biblioteki do napędu 0 (zamiast tego, który tam był), np. `B PSM` uruchamia PS/M z dysku
+`PSM`; gdy dysku nie ma albo jest w innym napędzie – `Nie ma takiego dysku albo jest w innym
+napedzie`. Obraz tworzy `maszyna mkdisk --boot`.
 
 ## Biblioteka dysków
 

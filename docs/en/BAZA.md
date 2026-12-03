@@ -24,6 +24,10 @@ HELP - lista polecen, QUIT - koniec
 . 
 ```
 
+On the Raspberry Pi Pico, BAZA is on the built-in `BAZA` disk together with the sample database
+`KLIENCI.DBF`: type `B BAZA` in the monitor, then `BAZA KLIENCI` (see
+[pico/README.md](../../pico/README.md)).
+
 Commands may be shortened to their first 4 letters (`DISP STRU`, `REPL`); case does not
 matter (except inside quotes). `&&` starts a comment to the end of the line; a line
 starting with `*` or `NOTE` is a comment. Esc or Ctrl+C interrupts `LIST` and other commands

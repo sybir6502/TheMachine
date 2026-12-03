@@ -206,7 +206,8 @@ Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md), the database: [docs/en/BAZA.md]
 
 The [`pico/`](pico/README.md) directory has firmware for the Raspberry Pi Pico (RP2040):
 the Machine runs on the board with a USB or UART serial terminal, BASIC and a disk library
-in flash (create disks and save programs, kept after power-off).
+in flash (create disks and save programs, kept after power-off). Built-in disks also hold
+the PS/M system with its programs and the BAZA database (`B PSM`, `B BAZA` in the monitor).
 
 ### Quick start (Ubuntu)
 
@@ -321,7 +322,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-66 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+69 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -336,7 +337,9 @@ programs, files spanning several directory entries, random access, two drives, t
 file system, BASIC saving to files, STAT, PIP and FORMAT on the disk library, a disk server with two
 clients over UDP), the BAZA database (expressions and BCD arithmetic, CREATE/APPEND/LIST/
 REPLACE/LOCATE/PACK, .DBF files checked on the PC side and PC-made files read, a file of
-several extents, compacting the string heap), and breaking a program with Ctrl+B,
+several extents, compacting the string heap), the Pico's built-in PS/M and BAZA disks
+(`B PSM` / `B BAZA` from the monitor, refreshing system and files after a firmware update
+while keeping user files), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
 
 NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
@@ -561,6 +564,8 @@ Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md), baza danych: [docs/BAZA.md](docs/
 W katalogu [`pico/`](pico/README.md) jest firmware dla Raspberry Pi Pico (RP2040):
 Maszyna działa na płytce, terminalem jest port szeregowy USB lub UART, a we flashu są BASIC
 i biblioteka dysków (tworzenie dysków i zapis programów, trwały po wyłączeniu zasilania).
+Wbudowane dyski zawierają też system PS/M z programami i bazę danych BAZA (`B PSM`, `B BAZA`
+w monitorze).
 
 ### Szybki start (Ubuntu)
 
@@ -672,7 +677,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-66 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+69 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -687,7 +692,9 @@ pliki wieloczęściowe, dostęp swobodny, dwa dyski, system plików po stronie P
 zapisujący do plików, STAT, PIP i FORMAT na bibliotece dysków, serwer dysków z dwoma
 klientami przez UDP), baza danych BAZA (wyrażenia i arytmetyka BCD, CREATE/APPEND/LIST/
 REPLACE/LOCATE/PACK, pliki .DBF sprawdzane po stronie PC i pliki z PC czytane przez BAZA,
-plik wieloczęściowy, upakowanie sterty napisów) oraz przerwanie programu Ctrl+B, wznowienie
+plik wieloczęściowy, upakowanie sterty napisów), wbudowane dyski PS/M i BAZA z Pico
+(`B PSM` / `B BAZA` w monitorze, odświeżanie systemu i plików po aktualizacji firmware
+z zachowaniem plików użytkownika) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
 
 Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle

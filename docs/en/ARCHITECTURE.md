@@ -212,8 +212,8 @@ RAM layout of page 0 (window 0 should not be remapped, because the stack lives t
 
 Monitor commands (numbers in hex): `D [addr [count]]` memory dump, `U [addr [count]]`
 disassembler, `E addr bb …` enter bytes, `F addr count bb` fill, `G addr` run (JSR),
-`M [window page]` MMU, `L lba addr` / `W lba addr` read / write a sector, `B` boot from
-disk, `I` information, `C` continue after Ctrl+B or SWI, `N [no [net]]` station number (decimal 1-254, 0 = network off) and
+`M [window page]` MMU, `L lba addr` / `W lba addr` read / write a sector, `B [disk]` boot
+from disk (with a name: from that library disk, mounted in drive 0 first), `I` information, `C` continue after Ctrl+B or SWI, `N [no [net]]` station number (decimal 1-254, 0 = network off) and
 network name, `Q` quit the emulator, `H` or `?` help. The network is described in
 [NETWORK.md](NETWORK.md).
 
@@ -284,7 +284,10 @@ in data the boundaries are arbitrary.
 
 Sector 0: `"M9"`, load address (2 B), start address (2 B), number of program sectors
 (2 B), all big-endian. The program occupies sectors from LBA 1. The `B` command loads
-and calls it; the program's `RTS` returns to the monitor. The image is created with
+and calls it; the program's `RTS` returns to the monitor. `B NAME` first mounts the library
+disk of that name in drive 0 (replacing the disk that was there), e.g. `B PSM` boots PS/M
+from the `PSM` disk; when there is no such disk or it is in another drive the monitor prints
+`Nie ma takiego dysku albo jest w innym napedzie` (no such disk, or it is in another drive). The image is created with
 `maszyna mkdisk --boot` or `maszyna disk create --boot`.
 
 ## Disk library

@@ -27,6 +27,7 @@
 //! ([`FlashLibrary::idle`]) albo przy [`FlashLibrary::flush`].
 
 use super::disk::{label_from_sector, write_label};
+use super::psmfs;
 use super::{until_nul, DiskError, DiskRecord, LibraryOp, Storage, DRIVES, LABEL_LEN, LABEL_OFFSET, NAME_LEN, SECTOR_SIZE};
 
 /// Rozmiar bloku kasowania flasha.
@@ -61,6 +62,10 @@ pub trait Flash {
 /// starcie; przy kolejnych jego początek jest odświeżany z obrazu (z zachowaniem
 /// etykiety), więc nowa wersja oprogramowania przynosi nową wersję programu, a dane
 /// zapisane dalej na dysku zostają.
+///
+/// Obraz dysku PS/M (zbudowany przez [`psmfs`](super::psmfs) i zamknięty
+/// [`psmfs::seal`]) jest odświeżany plikami: nowy system i zmienione pliki obrazu
+/// trafiają na dysk, pliki użytkownika zostają ([`psmfs::refresh`]).
 pub struct Builtin {
     pub name: &'static [u8],
     pub image: &'static [u8],
@@ -324,7 +329,16 @@ impl<F: Flash> FlashLibrary<F> {
     fn install(&mut self, b: &Builtin) {
         let Ok(name) = normalize(b.name) else { return };
         let i = match self.find(&name) {
-            Some(i) => i,
+            Some(i) => {
+                if psmfs::is_psm(b.image) {
+                    let r = psmfs::refresh(&mut EntryDisk { lib: self, i }, b.image);
+                    self.flush();
+                    if r != psmfs::Refresh::NotPsm {
+                        return;
+                    }
+                }
+                i
+            }
             None => match self.create(&name, b.kb * 2, &[]) {
                 Ok(i) => i,
                 Err(_) => return,
@@ -475,6 +489,21 @@ impl<F: Flash> FlashLibrary<F> {
             }
         }
         (idx, n)
+    }
+}
+
+/// Dysk z biblioteki widziany jako ciąg sektorów (dla [`psmfs`]).
+struct EntryDisk<'a, F: Flash> {
+    lib: &'a mut FlashLibrary<F>,
+    i: usize,
+}
+
+impl<F: Flash> psmfs::Sectors for EntryDisk<'_, F> {
+    fn read(&mut self, lba: u32, buf: &mut [u8; SECTOR_SIZE]) -> bool {
+        self.lib.read_entry(self.i, lba, buf)
+    }
+    fn write(&mut self, lba: u32, buf: &[u8; SECTOR_SIZE]) -> bool {
+        self.lib.write_entry(self.i, lba, buf)
     }
 }
 

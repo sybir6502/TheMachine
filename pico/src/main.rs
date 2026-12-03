@@ -4,7 +4,8 @@
 //!   UART0 na pinach GP0 (TX) / GP1 (RX), 115200 b/s 8N1, poziomy 3,3 V;
 //! * RAM Maszyny: 128 KB (8 stron po 16 KB);
 //! * biblioteka dysków we flashu (1,5 MB): dysk BASIC (podłączony do napędu 0
-//!   przy starcie) i dyski tworzone przez użytkownika (MKDISK w BASIC-u);
+//!   przy starcie), dyski PS/M: systemowy PSM i BAZA (start: `B PSM`, `B BAZA`
+//!   w monitorze) i dyski tworzone przez użytkownika (MKDISK w BASIC-u, FORMAT w PS/M);
 //!   zapisy są trwałe – trafiają do flasha po ok. 0,3 s bez kolejnych zapisów;
 //! * Ctrl+B przerywa program (NMI), dioda na płytce świeci, gdy Maszyna działa.
 //!
@@ -28,6 +29,8 @@ use usbd_serial::SerialPort;
 
 static ROM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/monitor.bin"));
 static BASIC_DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/basic_disk.bin"));
+static PSM_DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/psm_disk.bin"));
+static BAZA_DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/baza_disk.bin"));
 
 const CLOCK_HZ: u32 = 2_000_000;
 const UART_BAUD: u32 = 115_200;
@@ -109,6 +112,9 @@ const FS_OFFSET: u32 = 512 * 1024;
 const FS_SIZE: u32 = 2048 * 1024 - FS_OFFSET;
 /// Dysk BASIC: 384 KB (sloty SAVE 0-9 kończą się na sektorze 768).
 const BASIC_KB: u32 = 384;
+/// Dyski PS/M (rozmiary jak w build.rs): system z programami i baza danych.
+const PSM_KB: u32 = 384;
+const BAZA_KB: u32 = 256;
 const XIP_BASE: usize = 0x1000_0000;
 
 /// Pamięć flash Pico widziana przez bibliotekę dysków.
@@ -199,7 +205,14 @@ fn main() -> ! {
         .build();
 
     let ram = unsafe { &mut *core::ptr::addr_of_mut!(RAM) };
-    let mut disks = FlashLibrary::open(PicoFlash, &[Builtin { name: b"BASIC", image: BASIC_DISK, kb: BASIC_KB }]);
+    let mut disks = FlashLibrary::open(
+        PicoFlash,
+        &[
+            Builtin { name: b"BASIC", image: BASIC_DISK, kb: BASIC_KB },
+            Builtin { name: b"PSM", image: PSM_DISK, kb: PSM_KB },
+            Builtin { name: b"BAZA", image: BAZA_DISK, kb: BAZA_KB },
+        ],
+    );
     let _ = disks.mount(0, b"BASIC");
     let term = PicoTerminal { input: Queue::new(), usb_out: Queue::new(), uart_out: Queue::new() };
     let mut m = Machine::new(ram, ROM, term, disks, CLOCK_HZ);

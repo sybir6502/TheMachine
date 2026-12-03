@@ -10,7 +10,7 @@ jest port szeregowy przez USB.
 | RAM Maszyny | 128 KB (8 stron po 16 KB) |
 | ROM | monitor 8 KB, ten sam co na PC |
 | terminal | USB (port szeregowy, na Linuksie zwykle `/dev/ttyACM0`) i jednocześnie UART na pinach (niżej) |
-| dyski | biblioteka dysków we flashu, 1,5 MB: dysk `BASIC` (w napędzie 0, `B` w monitorze) i własne dyski (niżej) |
+| dyski | biblioteka dysków we flashu, 1,5 MB: dysk `BASIC` (w napędzie 0, `B` w monitorze), dyski PS/M `PSM` i `BAZA` (`B PSM`, `B BAZA`) i własne dyski (niżej) |
 | zapis | trwały – `SAVE`, dane programów zostają po odłączeniu zasilania i po wgraniu nowej wersji firmware |
 | obraz, dźwięk, sieć | brak (Pico H nie ma wyjścia obrazu ani Wi-Fi) |
 | Ctrl+B | przerwanie programu, `C` wznawia (jak na PC) |
@@ -31,7 +31,8 @@ jest port szeregowy przez USB.
    Pojawi się `[Maszyna 6809 - nacisnij Enter]`; po Enter widać znak zachęty monitora.
    Jeśli Linux nie pozwala otworzyć portu, dodaj się do grupy `dialout`:
    `sudo usermod -aG dialout $USER` i zaloguj ponownie.
-4. W monitorze `B` uruchamia BASIC.
+4. W monitorze `B` uruchamia BASIC, `B PSM` – system PS/M, a `B BAZA` – PS/M z bazą danych
+   (dalej niżej).
 
 `Q` w monitorze na Pico nie ma dokąd wyjść, więc uruchamia Maszynę od nowa.
 
@@ -78,6 +79,35 @@ SAVE 0
 * **Czyszczenie:** wgranie innego programu na Pico zwykle nie kasuje biblioteki. Całość kasuje
   `flash_nuke.uf2` z dokumentacji Raspberry Pi; przy następnym starcie Maszyna zakłada pustą
   bibliotekę z dyskiem BASIC.
+
+## PS/M i baza danych
+
+W bibliotece są też dwa dyski z systemem operacyjnym PS/M (opis: [docs/SYSTEM.md](../docs/SYSTEM.md)):
+
+| dysk | rozmiar | zawartość |
+|---|---|---|
+| `PSM` | 384 KB | PS/M i programy `STAT`, `PIP`, `FORMAT`, `DUMP`, `HELLO`, `BASIC` (zapis do plików) |
+| `BAZA` | 256 KB | PS/M, baza danych `BAZA` (jak dBASE IV, [docs/BAZA.md](../docs/BAZA.md)), `STAT`, `PIP` i przykładowa baza `KLIENCI.DBF` |
+
+`B NAZWA` w monitorze podłącza dysk o tej nazwie do napędu 0 (w miejsce dysku BASIC) i z niego
+startuje:
+
+```text
+> B BAZA
+Start od $C000
+
+PS/M 1.0 dla Maszyny 6809, programy: 44 KB
+A>BAZA KLIENCI
+. LIST NAZWISKO, SALDO FOR VIP
+```
+
+`BYE` wraca do monitora. W PS/M dyski z biblioteki podłącza `STAT B:=NAZWA` (`STAT DSK:`
+pokazuje bibliotekę), a nowy dysk PS/M tworzy `FORMAT B: NAZWA 256`; pliki kopiuje
+`PIP` (`PIP B:=A:*.DBF`). Po ponownym włączeniu w napędzie 0 jest znowu dysk BASIC.
+
+Nowa wersja firmware odświeża na dyskach `PSM` i `BAZA` system i dołączone pliki (tylko te,
+które się zmieniły albo których brak); własne pliki i etykieta zostają. Czysty dysk powstaje po
+jego usunięciu (`RMDISK "PSM"` w BASIC-u) i ponownym włączeniu Pico.
 
 ## Konsola na pinach (UART)
 
@@ -134,6 +164,14 @@ commands as on the PC: `DISKS`, `MKDISK "DATA",384,"label"`, `MOUNT "DATA",1`, `
 `DRIVE 1`, `SAVE n` / `LOAD n`, `LABEL`, `UNMOUNT`, `RMDISK`. A disk holding all 10 `SAVE`
 slots needs 384 KB (96 KB holds only slot 0); sizes round up to 4 KB; up to 60 disks.
 The `BASIC` disk (384 KB, in drive 0 at power-up) is created on first start; a firmware update
-refreshes only the interpreter on it and keeps saved programs. Changes reach the flash about
+refreshes only the interpreter on it and keeps saved programs.
+
+PS/M: the built-in disks `PSM` (384 KB: the PS/M operating system with `STAT`, `PIP`, `FORMAT`,
+`DUMP`, `HELLO`, `BASIC`) and `BAZA` (256 KB: PS/M with the dBASE-like database `BAZA`, `STAT`,
+`PIP` and a sample `KLIENCI.DBF`) boot with `B PSM` / `B BAZA` in the monitor: the named disk is
+mounted in drive 0 first. In PS/M, `STAT DSK:` lists the library, `STAT B:=NAME` mounts disks and `FORMAT B: NAME 256`
+creates new ones. A firmware update refreshes the system and the shipped files that changed or
+are missing; user files and the label stay. See [docs/en/SYSTEM.md](../docs/en/SYSTEM.md) and
+[docs/en/BAZA.md](../docs/en/BAZA.md). Changes reach the flash about
 0.3 s after the last write, so wait a moment after `SAVE` before unplugging. Flashing a new
 firmware keeps the library; `flash_nuke.uf2` erases it.

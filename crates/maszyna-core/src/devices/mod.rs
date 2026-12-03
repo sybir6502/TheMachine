@@ -6,6 +6,7 @@ pub mod flashlib;
 pub mod nes;
 pub mod net;
 pub mod nvram;
+pub mod psmfs;
 pub mod sound;
 pub mod terminal;
 pub mod timer;

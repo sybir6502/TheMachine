@@ -14,7 +14,7 @@ Postęp:
 | 1 | format dysku, BIOS, BDOS, CCP (`DIR`, `TYPE`, `ERA`, `REN`, `SAVE`, `BYE`), programy `.COM`, `maszyna fs` na PC | **gotowe** |
 | 2 | programy: `STAT` (wolne miejsce, biblioteka dysków), `PIP` (kopiowanie), `FORMAT`, `BASIC.COM` z zapisem do plików | **gotowe** |
 | 3 | sieć: `SERWER.COM` (serwer sektorów), dyski sieciowe E:, F:, polecenie `NET` | **gotowe** |
-| 4 | Pico: dysk systemowy w bibliotece we flashu | planowany |
+| 4 | Pico: dysk systemowy `PSM` i dysk `BAZA` w bibliotece we flashu, `B NAZWA` w monitorze | **gotowe** |
 
 ## 1. Szybki start (PC)
 
@@ -53,6 +53,28 @@ Pliki między PC a dyskiem przenosi `maszyna fs`:
 
 `DYSK` to nazwa z biblioteki (`./dyski`) albo ścieżka do obrazu. Opcja `--lib` jak przy
 `maszyna disk`.
+
+### Raspberry Pi Pico
+
+Firmware Pico ma w bibliotece dysków we flashu dwa wbudowane dyski PS/M (obok dysku BASIC):
+
+| dysk | rozmiar | pliki |
+|---|---|---|
+| `PSM` | 384 KB | `STAT.COM`, `PIP.COM`, `FORMAT.COM`, `DUMP.COM`, `HELLO.COM`, `BASIC.COM` |
+| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, przykładowa baza `KLIENCI.DBF` (dysk startowy z PS/M) |
+
+W monitorze `B PSM` albo `B BAZA` podłącza dysk do napędu 0 i uruchamia z niego PS/M
+(`SERWER.COM` i `NET` nie są dołączone – Pico nie ma sieci). Inne dyski z biblioteki
+podłącza `STAT` (`STAT B:=DANE`), nowe tworzy `FORMAT B: DANE 256`. Po wyłączeniu
+zasilania w napędzie 0 jest znowu dysk BASIC.
+
+Obrazy obu dysków powstają przy kompilacji firmware (`pico/build.rs`, moduł
+`maszyna_core::devices::psmfs`) i zajmują w programie tylko zapisaną część (ok. 40 KB
+każdy). Dysk powstaje przy pierwszym starcie. Po wgraniu **nowej wersji** firmware system
+i pliki dołączone do firmware są odświeżane: plik, który się zmienił albo którego brak,
+jest zapisywany na nowo; pliki użytkownika i etykieta zostają. Odświeżanie odbywa się tylko
+raz po aktualizacji (suma kontrolna obrazu w sektorze 0), więc zmieniony lub usunięty przez
+użytkownika plik systemowy wraca dopiero z kolejną wersją firmware.
 
 ## 2. Polecenia wbudowane (CCP)
 
@@ -202,7 +224,8 @@ Sektor 512 B, **blok 2 KB** (4 sektory).
 | 32- | bloki: blok *n* = sektory 32+4*n* .. 35+4*n* |
 
 Parametry w sektorze 0: `$30-$33` = `PSM1`, `$34-$35` = pierwszy sektor bloków (32),
-`$36-$37` = liczba bloków, `$38` = liczba bloków katalogu (2).
+`$36-$37` = liczba bloków, `$38` = liczba bloków katalogu (2), `$3C-$3F` = suma
+kontrolna obrazu dysku wbudowanego w firmware (0 na zwykłych dyskach).
 
 **Katalog** zajmuje bloki 0-1: 128 wpisów po 32 B:
 

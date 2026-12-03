@@ -23,6 +23,9 @@ HELP - lista polecen, QUIT - koniec
 . 
 ```
 
+Na Raspberry Pi Pico BAZA jest na wbudowanym dysku `BAZA` razem z przykładową bazą
+`KLIENCI.DBF`: w monitorze `B BAZA`, potem `BAZA KLIENCI` (opis: [pico/README.md](../pico/README.md)).
+
 Polecenia można skracać do 4 pierwszych liter (`DISP STRU`, `REPL`), wielkość liter nie ma
 znaczenia (poza tekstem w cudzysłowach). `&&` zaczyna komentarz do końca linii, linia
 zaczynająca się od `*` lub `NOTE` jest komentarzem. Esc albo Ctrl+C przerywa `LIST`
