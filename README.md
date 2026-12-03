@@ -185,7 +185,8 @@ Details: [docs/en/NETWORK.md](docs/en/NETWORK.md).
 ### Raspberry Pi Pico
 
 The [`pico/`](pico/README.md) directory has firmware for the Raspberry Pi Pico (RP2040):
-the Machine runs on the board with a USB serial terminal and BASIC in flash.
+the Machine runs on the board with a USB or UART serial terminal, BASIC and a disk library
+in flash (create disks and save programs, kept after power-off).
 
 ### Quick start (Ubuntu)
 
@@ -298,7 +299,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-50 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+55 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -306,7 +307,9 @@ strings, disks, command history, graphics, sound; disk library, video modes, sou
 (every 6809 opcode and every indexed postbyte assembled back), the demo (50 frames per
 second, music, cleanup on exit), the spreadsheet (formulas, functions, copying with
 reference shifting, saving and loading), the settings memory, the network (several Machines
-over real UDP, duplicate station numbers, the BASIC chat), and breaking a program with Ctrl+B,
+over real UDP, duplicate station numbers, the BASIC chat), the disk library in flash memory
+(as on the Pico: creating, deleting, batched writes, a torn directory write, BASIC saving to
+it and loading after a power cycle), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
 
 NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, time
@@ -509,7 +512,8 @@ Szczegóły: [docs/SIEC.md](docs/SIEC.md).
 ### Raspberry Pi Pico
 
 W katalogu [`pico/`](pico/README.md) jest firmware dla Raspberry Pi Pico (RP2040):
-Maszyna działa na płytce, terminalem jest port szeregowy USB, BASIC jest we flashu.
+Maszyna działa na płytce, terminalem jest port szeregowy USB lub UART, a we flashu są BASIC
+i biblioteka dysków (tworzenie dysków i zapis programów, trwały po wyłączeniu zasilania).
 
 ### Szybki start (Ubuntu)
 
@@ -619,7 +623,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-50 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+55 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -627,7 +631,9 @@ dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deas
 (każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem), demo
 (50 klatek na sekundę, muzyka, sprzątanie po wyjściu), arkusz (formuły, funkcje, kopiowanie
 z przesuwaniem odwołań, zapis i wczytanie), pamięć ustawień, sieć (kilka Maszyn przez prawdziwe
-UDP, powtórzony numer stacji, czat w BASIC-u) oraz przerwanie programu Ctrl+B, wznowienie
+UDP, powtórzony numer stacji, czat w BASIC-u), biblioteka dysków w pamięci flash (jak na Pico:
+tworzenie, usuwanie, grupowanie zapisów, przerwany zapis katalogu, BASIC zapisujący program
+i wczytujący go po wyłączeniu zasilania) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.
 
 Testy NES (`maszyna-nes`, `maszyna-core`): karta NES (czas VBlank i NMI, okna czasu, pętle

@@ -327,7 +327,10 @@ branches are chosen by the programmer. Duplicate labels are an error.
 ## Porting to a microcontroller
 
 Ready firmware for the Raspberry Pi Pico (RP2040) is in the [`pico/`](../../pico/README.md)
-directory: USB terminal, 128 KB of RAM, a BASIC disk in flash.
+directory: USB and UART terminal, 128 KB of RAM, a disk library in flash.
+The library is `maszyna_core::FlashLibrary`, a `Storage` implementation on NOR flash (4 KB
+blocks, two directory copies, a one-block write cache); the platform only provides
+`impl Flash` (read, erase-and-program a block), so the Pico 2 can reuse it.
 
 `maszyna-core` depends neither on `std` nor on an allocator. Building for Cortex-M0+
 (RP2040) is checked with `cargo build -p maszyna-core --target thumbv6m-none-eabi`.

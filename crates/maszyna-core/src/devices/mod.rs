@@ -1,6 +1,7 @@
 //! Urządzenia zewnętrzne Maszyny i interfejsy, które implementuje platforma.
 
 pub mod disk;
+pub mod flashlib;
 #[cfg(feature = "nes")]
 pub mod nes;
 pub mod net;

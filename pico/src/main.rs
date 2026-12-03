@@ -3,8 +3,9 @@
 //! * terminal: port szeregowy przez USB (na PC np. `/dev/ttyACM0`) i jednocześnie
 //!   UART0 na pinach GP0 (TX) / GP1 (RX), 115200 b/s 8N1, poziomy 3,3 V;
 //! * RAM Maszyny: 128 KB (8 stron po 16 KB);
-//! * napęd 0: dysk startowy z MASZYNA BASIC we flashu; zapisy (SAVE) trafiają
-//!   do 32 KB pamięci podręcznej w RAM i giną po odłączeniu zasilania;
+//! * biblioteka dysków we flashu (1,5 MB): dysk BASIC (podłączony do napędu 0
+//!   przy starcie) i dyski tworzone przez użytkownika (MKDISK w BASIC-u);
+//!   zapisy są trwałe – trafiają do flasha po ok. 0,3 s bez kolejnych zapisów;
 //! * Ctrl+B przerywa program (NMI), dioda na płytce świeci, gdy Maszyna działa.
 //!
 //! Brak obrazu i dźwięku (Pico H nie ma wyjścia wideo), sieć wyłączona.
@@ -13,7 +14,8 @@
 #![no_main]
 
 use embedded_hal::digital::OutputPin;
-use maszyna_core::{BlockDevice, Machine, Terminal, SECTOR_SIZE};
+use maszyna_core::devices::flashlib::BLOCK;
+use maszyna_core::{Builtin, Flash, FlashLibrary, Machine, Terminal};
 use panic_halt as _;
 use rp_pico::entry;
 use rp_pico::hal::fugit::RateExtU32;
@@ -30,14 +32,10 @@ static BASIC_DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/basic_disk.
 const CLOCK_HZ: u32 = 2_000_000;
 const UART_BAUD: u32 = 115_200;
 const RAM_SIZE: usize = 128 * 1024;
-/// Wielkość dysku widziana przez Maszynę (sloty SAVE 0-9 kończą się na sektorze 768).
-const DISK_SECTORS: u32 = 1024;
-const CACHE_SECTORS: usize = 64;
 /// Ctrl+B – przerwanie programu.
 const BREAK_KEY: u8 = 0x02;
 
 static mut RAM: [u8; RAM_SIZE] = [0; RAM_SIZE];
-static mut CACHE: [[u8; SECTOR_SIZE]; CACHE_SECTORS] = [[0; SECTOR_SIZE]; CACHE_SECTORS];
 static mut USB_BUS: Option<UsbBusAllocator<hal::usb::UsbBus>> = None;
 
 /// Kolejka bajtów o stałym rozmiarze.
@@ -105,59 +103,39 @@ impl Terminal for PicoTerminal {
     }
 }
 
-/// Dysk we flashu (tylko odczyt) z pamięcią podręczną zapisów w RAM.
-struct PicoDisk {
-    image: &'static [u8],
-    cache: &'static mut [[u8; SECTOR_SIZE]; CACHE_SECTORS],
-    lba: [u32; CACHE_SECTORS],
-    used: usize,
-}
+/// Obszar flasha na bibliotekę dysków: od 512 KB do końca (1,5 MB).
+/// Program zajmuje początek flasha (memory.x ogranicza go do 512 KB).
+const FS_OFFSET: u32 = 512 * 1024;
+const FS_SIZE: u32 = 2048 * 1024 - FS_OFFSET;
+/// Dysk BASIC: 384 KB (sloty SAVE 0-9 kończą się na sektorze 768).
+const BASIC_KB: u32 = 384;
+const XIP_BASE: usize = 0x1000_0000;
 
-impl PicoDisk {
-    fn slot(&self, lba: u32) -> Option<usize> {
-        self.lba[..self.used].iter().position(|&l| l == lba)
-    }
-}
+/// Pamięć flash Pico widziana przez bibliotekę dysków.
+struct PicoFlash;
 
-impl BlockDevice for PicoDisk {
-    fn sectors(&self) -> u32 {
-        DISK_SECTORS
+impl Flash for PicoFlash {
+    fn size(&self) -> u32 {
+        FS_SIZE
     }
-    fn read_sector(&mut self, lba: u32, buf: &mut [u8; SECTOR_SIZE]) -> bool {
-        if lba >= DISK_SECTORS {
-            return false;
-        }
-        if let Some(i) = self.slot(lba) {
-            buf.copy_from_slice(&self.cache[i]);
-            return true;
-        }
-        let off = lba as usize * SECTOR_SIZE;
-        match self.image.get(off..off + SECTOR_SIZE) {
-            Some(s) => buf.copy_from_slice(s),
-            None => buf.fill(0),
-        }
-        true
+    fn read(&mut self, offset: u32, buf: &mut [u8]) {
+        let src = (XIP_BASE + (FS_OFFSET + offset) as usize) as *const u8;
+        unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), buf.len()) };
     }
-    fn write_sector(&mut self, lba: u32, buf: &[u8; SECTOR_SIZE]) -> bool {
-        if lba >= DISK_SECTORS {
-            return false;
-        }
-        let i = match self.slot(lba) {
-            Some(i) => i,
-            None if self.used < CACHE_SECTORS => {
-                self.used += 1;
-                self.lba[self.used - 1] = lba;
-                self.used - 1
-            }
-            None => return false, // pamięć podręczna pełna: „błąd dysku”
-        };
-        self.cache[i].copy_from_slice(buf);
+    fn write_block(&mut self, offset: u32, data: &[u8; BLOCK]) -> bool {
+        // w trakcie kasowania i zapisu nic nie może czytać flasha: przerwania wyłączone,
+        // drugi rdzeń nieużywany, dane są w RAM
+        cortex_m::interrupt::free(|_| unsafe {
+            rp2040_flash::flash::flash_range_erase_and_program(FS_OFFSET + offset, data, true);
+        });
         true
     }
 }
+
+type PicoMachine<'a> = Machine<'a, PicoTerminal, FlashLibrary<PicoFlash>>;
 
 /// Znaki z USB lub UART do Maszyny; Ctrl+B zgłasza NMI.
-fn feed(m: &mut Machine<'_, PicoTerminal, PicoDisk>, bytes: &[u8]) {
+fn feed(m: &mut PicoMachine<'_>, bytes: &[u8]) {
     for &b in bytes {
         match b {
             BREAK_KEY => m.cpu.nmi(),
@@ -221,10 +199,10 @@ fn main() -> ! {
         .build();
 
     let ram = unsafe { &mut *core::ptr::addr_of_mut!(RAM) };
-    let cache = unsafe { &mut *core::ptr::addr_of_mut!(CACHE) };
-    let disk = PicoDisk { image: BASIC_DISK, cache, lba: [0; CACHE_SECTORS], used: 0 };
+    let mut disks = FlashLibrary::open(PicoFlash, &[Builtin { name: b"BASIC", image: BASIC_DISK, kb: BASIC_KB }]);
+    let _ = disks.mount(0, b"BASIC");
     let term = PicoTerminal { input: Queue::new(), usb_out: Queue::new(), uart_out: Queue::new() };
-    let mut m = Machine::new(ram, ROM, term, disk, CLOCK_HZ);
+    let mut m = Machine::new(ram, ROM, term, disks, CLOCK_HZ);
 
     // Maszyna rusza od razu po włączeniu zasilania (konsola na UART nie ma sygnału
     // „terminal otwarty”). Po otwarciu terminala na USB pojawia się podpowiedź.
@@ -268,6 +246,9 @@ fn main() -> ! {
                 start_us = timer.get_counter().ticks();
             }
         }
+
+        // zmieniony blok dysku trafia do flasha po chwili bez zapisów
+        m.sys.disk.dev.idle((timer.get_counter().ticks() / 1000) as u32);
 
         let host = &mut m.sys.terminal.host;
         while host.usb_out.len > 0 {

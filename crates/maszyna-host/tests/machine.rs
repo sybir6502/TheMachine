@@ -878,3 +878,70 @@ fn monitor_arrows_scroll_listing() {
     // strzałka w niepustej linii jest pomijana, a po innym poleceniu nic nie przewija
     assert!(out.contains("> E 2100 \r\n> \r\n> Q"), "{out}");
 }
+
+/// Flash w pamięci (jak na Pico: skasowany = $FF).
+struct TestFlash<'a>(&'a mut Vec<u8>);
+
+impl maszyna_core::Flash for TestFlash<'_> {
+    fn size(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn read(&mut self, offset: u32, buf: &mut [u8]) {
+        let o = offset as usize;
+        buf.copy_from_slice(&self.0[o..o + buf.len()]);
+    }
+    fn write_block(&mut self, offset: u32, data: &[u8; maszyna_core::devices::flashlib::BLOCK]) -> bool {
+        let o = offset as usize;
+        self.0[o..o + data.len()].copy_from_slice(data);
+        true
+    }
+}
+
+/// BASIC na bibliotece dysków we flashu (jak na Pico): dysk utworzony w BASIC-u i zapisany
+/// program przetrwają „wyłączenie zasilania”.
+#[test]
+fn basic_on_flash_library() {
+    use maszyna_core::{Builtin, FlashLibrary};
+    let (prog, load, exec) = sw("basic.asm");
+    let mut img = boot_image(&prog, load, exec, 768).unwrap();
+    img.truncate((1 + prog.len().div_ceil(512)) * 512);
+    let basic = Builtin { name: b"BASIC", image: Box::leak(img.into_boxed_slice()), kb: 384 };
+    let mut flash = vec![0xFFu8; 1536 * 1024];
+    let run = |flash: &mut Vec<u8>, input: &str| {
+        let mut lib = FlashLibrary::open(TestFlash(flash), std::slice::from_ref(&basic));
+        lib.mount(0, b"BASIC").unwrap();
+        let mut ram = vec![0u8; 128 * 1024];
+        let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(input), lib, CLOCK);
+        let r = m.run(400_000_000);
+        m.sys.disk.dev.flush();
+        (m.sys.terminal.host.output_text(), r)
+    };
+    let (out, stop) = run(
+        &mut flash,
+        "B
+MKDISK \"dane\",96,\"Moje dane\"
+MOUNT \"dane\",1
+10 PRINT \"z flasha\"
+DRIVE 1:SAVE 0
+SAVE 4
+POKE $FF01,0
+",
+    );
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    assert!(out.contains("MASZYNA BASIC v0.2"), "{out}");
+    assert!(out.contains("?SLOT POZA DYSKIEM"), "{out}"); // 96 KB: mieści się tylko slot 0
+    let (out, stop) = run(
+        &mut flash,
+        "B
+DISKS
+MOUNT \"dane\",1
+DRIVE 1:LOAD 0
+RUN
+POKE $FF01,0
+",
+    );
+    assert_eq!(stop, StopReason::Exit(0), "{out}");
+    assert!(out.contains("DANE"), "{out}");
+    assert!(out.contains("Moje dane"), "{out}");
+    assert!(out.contains("z flasha\r\n"), "{out}");
+}
