@@ -11,37 +11,37 @@
 ;              I w R_I i w karcie NES ($FF89), D w R_D
 ;  Pamięć NES: RAM $0000-$07FF pod tymi samymi adresami, PRG-ROM w oknie 2.
 
-R_XH    EQU $0800
-R_X     EQU $0801
-R_YH    EQU $0802
-R_Y     EQU $0803
-R_A     EQU $0804
-R_CC    EQU $0805
-R_PC    EQU $0806
-R_I     EQU $0808
-R_D     EQU $0809
-R_CYC   EQU $080A
-R_OPC   EQU $080B
-R_FP    EQU $080C
-R_EA    EQU $080E
-R_OP    EQU $0810
-R_IOB   EQU $0811
-R_T0    EQU $0812
-R_T1    EQU $0814
-R_IMODE EQU $0816
-R_BM    EQU $0817
-R_DYN   EQU $0818
-R_PEND  EQU $081A
-R_LO    EQU $081C
-R_HI    EQU $081E
-R_MID   EQU $0820
-R_KEY   EQU $0822
-R_ICNT  EQU $0824
-R_W2    EQU $0828
-R_TMP   EQU $0829
-R_VS    EQU $0830               ; kopia znacznika V (bit 1, układ CC)
-R_IBUF  EQU $0832               ; 3 bajty rozkazu z granicy strony
-STACK   EQU $0A00
+R_XH    EQU {RB}+$00
+R_X     EQU {RB}+$01
+R_YH    EQU {RB}+$02
+R_Y     EQU {RB}+$03
+R_A     EQU {RB}+$04
+R_CC    EQU {RB}+$05
+R_PC    EQU {RB}+$06
+R_I     EQU {RB}+$08
+R_D     EQU {RB}+$09
+R_CYC   EQU {RB}+$0A
+R_OPC   EQU {RB}+$0B
+R_FP    EQU {RB}+$0C
+R_EA    EQU {RB}+$0E
+R_OP    EQU {RB}+$10
+R_IOB   EQU {RB}+$11
+R_T0    EQU {RB}+$12
+R_T1    EQU {RB}+$14
+R_IMODE EQU {RB}+$16
+R_BM    EQU {RB}+$17
+R_DYN   EQU {RB}+$18
+R_PEND  EQU {RB}+$1A
+R_LO    EQU {RB}+$1C
+R_HI    EQU {RB}+$1E
+R_MID   EQU {RB}+$20
+R_KEY   EQU {RB}+$22
+R_ICNT  EQU {RB}+$24
+R_W2    EQU {RB}+$28
+R_TMP   EQU {RB}+$29
+R_VS    EQU {RB}+$30               ; kopia znacznika V (bit 1, układ CC)
+R_IBUF  EQU {RB}+$32               ; 3 bajty rozkazu z granicy strony
+STACK   EQU {STACK}
 
 SYSCTL  EQU $FF00
 EXITREG EQU $FF01
@@ -62,9 +62,9 @@ REVPG   EQU {REVPG}
 BANK0PG EQU {BANK0PG}
 PRGW2   EQU {PRGW2}
 MMU3    EQU $FF0B
-R_LKO   EQU $0838
-R_SET   EQU $083A
-R_N     EQU $083C
+R_LKO   EQU {RB}+$38
+R_SET   EQU {RB}+$3A
+R_N     EQU {RB}+$3C
 
         ORG {RTBASE}
 
@@ -75,9 +75,9 @@ RT_START
         LDS #STACK
         CLRA
         TFR A,DP
-        LDX #$0800
+        LDX #R_XH
 RTS1    CLR ,X+
-        CMPX #$0840
+        CMPX #R_XH+$40
         BNE RTS1
         LDA #PRGW2
         STA R_W2
@@ -488,50 +488,7 @@ IOS_D   PSHS D
         STD R_DYN
         PULS D,PC
 
-;  IORD: X = adres NES (urządzenie lub pusta szyna) -> B
-IORD    PSHS A,X
-        TFR X,D
-        CMPA #$20
-        BLO IORD_OB
-        CMPA #$40
-        BLO IORD_P
-        BNE IORD_OB
-        CMPB #$20
-        BHS IORD_OB
-        LDX #NAPU
-        ABX
-        LDB ,X
-        PULS A,X,PC
-IORD_P  ANDB #7
-        LDX #NPPU
-        ABX
-        LDB ,X
-        PULS A,X,PC
-IORD_OB TFR A,B
-        PULS A,X,PC
-
-;  IOWR: X = adres NES, B = wartość
-IOWR    PSHS D,X
-        TFR X,D
-        CMPA #$20
-        BLO IOW_X
-        CMPA #$40
-        BLO IOWR_P
-        BNE IOW_X
-        CMPB #$20
-        BHS IOW_X
-        LDX #NAPU
-        ABX
-        LDB 1,S
-        STB ,X
-        PULS D,X,PC
-IOWR_P  ANDB #7
-        LDX #NPPU
-        ABX
-        LDB 1,S
-        STB ,X
-IOW_X   PULS D,X,PC
-
+{IO}
 ;  (zp),Y: B = zp -> X = wskaźnik operandu; IZY_RD dolicza cykl przy
 ;  przekroczeniu strony. Zachowują A i CC.
 IZY_RD  PSHS CC,A

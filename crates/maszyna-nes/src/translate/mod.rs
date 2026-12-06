@@ -26,10 +26,12 @@
 pub mod analysis;
 pub mod codegen;
 pub mod interp;
+pub mod target;
 
 use crate::ines::Rom;
 use analysis::Program;
 use codegen::{BlockCode, Gen, GenStats, Line, Variant};
+use target::{Kind, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -40,34 +42,31 @@ pub const P_LOW: u8 = 8;
 pub const P_W1: u8 = 9;
 pub const P_W2: u8 = 10;
 pub const P_BANK0: u8 = 11;
+/// Atari: strona z systemem operacyjnym (obraz `$C000-$FFFF`); banki kodu za nią.
+pub const P_OS: u8 = 11;
 /// Najwięcej banków kodu (przy 512 KB RAM).
 pub const MAX_BANKS: usize = 6;
+/// Atari: najwięcej banków kodu (przy 1 MB RAM).
+pub const MAX_BANKS_ATARI: usize = 24;
 
 pub const RT_BASE: u16 = 0x0A00;
 pub const TRAMP: u16 = 0x3F00;
 pub const LOAD_ADDR: u16 = 0x1000;
-const BANK: (u16, u16) = (0xC000, 0xFE00);
 
-pub struct Layout {
-    pub prg_size: usize,
+/// Pierwsza strona banków kodu.
+pub fn bank0(t: &Target) -> u8 {
+    match t.kind {
+        Kind::Nes => P_BANK0,
+        Kind::Atari => P_OS + 1,
+    }
 }
 
-impl Layout {
-    /// Adres 6809 bajtu PRG-ROM spod adresu NES `a` (>= $8000).
-    pub fn prg6809(&self, a: u16) -> u16 {
-        if self.prg_size == 0x4000 {
-            0x8000 | (a & 0x3FFF)
-        } else {
-            a - 0x4000
-        }
-    }
-    /// Strony fizyczne PRG dla $8000-$BFFF i $C000-$FFFF.
-    pub fn prg_pages(&self) -> [u8; 2] {
-        if self.prg_size == 0x4000 {
-            [P_W2, P_W2]
-        } else {
-            [P_W1, P_W2]
-        }
+/// NES: strony fizyczne PRG dla $8000-$BFFF i $C000-$FFFF.
+pub fn prg_pages(t: &Target) -> [u8; 2] {
+    if t.prg_size == 0x4000 {
+        [P_W2, P_W2]
+    } else {
+        [P_W1, P_W2]
     }
 }
 
@@ -83,8 +82,8 @@ pub struct Pages {
 }
 
 impl Pages {
-    pub fn new(banks: usize) -> Pages {
-        let dtab = P_BANK0 + banks as u8;
+    pub fn new(bank0: u8, banks: usize) -> Pages {
+        let dtab = bank0 + banks as u8;
         let dbnk = dtab + 4;
         let rev = dbnk + 2;
         let chr = rev + 1 + banks as u8;
@@ -173,11 +172,26 @@ fn line_size(l: &Line, far: bool) -> u16 {
     }
 }
 
-/// Tłumaczy grę. Zwraca obraz dysku i statystyki.
+/// Tłumaczy grę NES. Zwraca obraz dysku i statystyki.
 pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
     rom.check_supported()?;
-    let layout = Layout { prg_size: rom.prg.len() };
-    let prog = Program::discover(rom.prg_image(), rom.prg.len(), &opts.entries, &opts.executed, &opts.io_sites);
+    let t = Target::nes(rom.prg_image(), rom.prg.len());
+    translate_target(&t, Some(rom), opts)
+}
+
+/// Tłumaczy program Atari 800: kartridż (`cart` od `base`, może być pusty) i system
+/// operacyjny `os` (koniec pod `$FFFF`).
+pub fn translate_atari(cart: &[u8], base: u16, os: &[u8], opts: &Options) -> Result<Output, String> {
+    let t = Target::atari(cart, base, os);
+    translate_target(&t, None, opts)
+}
+
+/// Tłumaczy kod opisany przez `t` (`rom` – dane gry NES: CHR, odbicia).
+pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result<Output, String> {
+    let atari = t.is_atari();
+    let b0 = bank0(t);
+    let max_banks = if atari { MAX_BANKS_ATARI } else { MAX_BANKS };
+    let prog = Program::discover(t.clone(), &opts.entries, &opts.executed, &opts.io_sites);
 
     // warianty wejść dla skoków warunkowych
     let mut variants: BTreeMap<u16, BTreeSet<Variant>> = BTreeMap::new();
@@ -198,7 +212,7 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         }
     }
 
-    let mut gen = Gen::new(&prog, &layout, &variants);
+    let mut gen = Gen::new(&prog, &variants);
     let mut blocks: Vec<BlockCode> = Vec::new();
     for &l in &prog.leaders {
         blocks.push(gen.block(l));
@@ -216,19 +230,27 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
     let block_idx: HashMap<u16, usize> = blocks.iter().enumerate().map(|(i, b)| (b.addr, i)).collect();
 
     // biblioteka: rozmiar (asemblacja próbna)
-    let rt_probe = runtime_source(&layout, rom, &prog, Pages::new(1), &[0; 16]);
+    let rt_probe = runtime_source(t, rom, &prog, Pages::new(b0, 1), &[0; 64]);
     let rt = maszyna_asm::assemble(&rt_probe).map_err(asm_err)?;
     let rt_end = rt.symbol("RT_END").ok_or("brak RT_END")?;
-    if rt_end as u32 + 0x40 > TRAMP as u32 {
+    let lib_limit = if atari { 0xF600u32 } else { TRAMP as u32 - 0x40 };
+    if rt_end as u32 > lib_limit {
         return Err(format!("biblioteka za duża (koniec ${rt_end:04X})"));
     }
-    let mut fixed: Vec<(u16, u16)> = vec![(rt_end, TRAMP)];
-    if layout.prg_size == 0x4000 {
-        fixed.push((0x4000, 0x8000));
+    // obszary kodu: stałe (NES) i banki w oknie 3 (Atari: za biblioteką, która
+    // leży w każdym banku pod tym samym adresem)
+    let mut fixed: Vec<(u16, u16)> = Vec::new();
+    if !atari {
+        fixed.push((rt_end, TRAMP));
+        if t.prg_size == 0x4000 {
+            fixed.push((0x4000, 0x8000));
+        }
     }
+    let bank_range = if atari { (rt_end, 0xFE00) } else { (0xC000, 0xFE00) };
+    let first_region = if fixed.is_empty() { Region::Bank(0) } else { Region::Fixed(0) };
     let range = |r: Region| match r {
         Region::Fixed(i) => fixed[i],
-        Region::Bank(_) => BANK,
+        Region::Bank(_) => bank_range,
     };
 
     // rozmieszczenie: powtarzane, aż decyzje o dalekich skokach się ustalą
@@ -248,7 +270,7 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         };
         let mut new_place: Vec<(Region, u16)> = Vec::with_capacity(blocks.len());
         let mut new_dropped: HashSet<usize> = HashSet::new();
-        let mut region = Region::Fixed(0);
+        let mut region = first_region;
         let mut pc = range(region).0;
         for bi in 0..blocks.len() {
             // czy poprzedni blok przechodzi wprost do tego (jego końcowy JMP do pominięcia)?
@@ -284,10 +306,10 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
                 Region::Fixed(_) => Region::Bank(0),
                 Region::Bank(k) => Region::Bank(k + 1),
             };
-            if region.bank().is_some_and(|k| k >= MAX_BANKS) {
+            if region.bank().is_some_and(|k| k >= max_banks) {
                 let total: u32 = (0..blocks.len()).map(|bi| size_of(bi, &new_dropped)).sum();
                 return Err(format!(
-                    "kod nie mieści się w {MAX_BANKS} bankach pamięci Maszyny ({} rozkazów 6502, {} bloków, {total} B kodu 6809)",
+                    "kod nie mieści się w {max_banks} bankach pamięci Maszyny ({} rozkazów 6502, {} bloków, {total} B kodu 6809)",
                     gstats.insns,
                     blocks.len()
                 ));
@@ -326,8 +348,8 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         }
     }
     let nbanks = placement.iter().filter_map(|p| p.0.bank()).max().map_or(0, |k| k + 1);
-    let pages = Pages::new(nbanks);
-    if pages.total > 32 {
+    let pages = Pages::new(b0, nbanks);
+    if pages.total > if atari { 64 } else { 32 } {
         return Err(format!("za dużo banków kodu ({nbanks})"));
     }
 
@@ -354,7 +376,7 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
             match (&l.xfer, is_far) {
                 (Some(x), true) => {
                     far_jumps += 1;
-                    let page = P_BANK0 as usize + placement[block_idx[&x.block]].0.bank().unwrap();
+                    let page = b0 as usize + placement[block_idx[&x.block]].0.bank().unwrap();
                     if let Some(c) = x.cond {
                         uniq += 1;
                         let skip = format!("F{uniq}");
@@ -378,12 +400,12 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
     }
 
     // część stała: biblioteka, kod stały, trampolina
-    let mut revn = [0u16; 16];
+    let mut revn = [0u16; 64];
     for (bi, b) in blocks.iter().enumerate() {
         let set = placement[bi].0.bank().map_or(0, |k| k + 1);
         revn[set] += b.revs.len() as u16;
     }
-    let mut main_src = runtime_source(&layout, rom, &prog, pages, &revn);
+    let mut main_src = runtime_source(t, rom, &prog, pages, &revn);
     main_src.push('\n');
     for bi in 0..blocks.len() {
         if let (Region::Fixed(_), a) = placement[bi] {
@@ -394,7 +416,9 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
             }
         }
     }
-    main_src.push_str(&trampoline_source());
+    if !atari {
+        main_src.push_str(&trampoline_source());
+    }
     // etykiety w bankach widziane z części stałej
     let mut extern_defs = String::new();
     for (name, (reg, a)) in &labels {
@@ -434,7 +458,7 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         }
         let full = format!("{src}\n{common}\n{ext}");
         let a = maszyna_asm::assemble(&full).map_err(|e| format!("bank {k}: {}", asm_err(e)))?;
-        sources.push(format!("; ===== bank {k} (strona {}) =====\n{src}", P_BANK0 as usize + k));
+        sources.push(format!("; ===== bank {k} (strona {}) =====\n{src}", b0 as usize + k));
         bank_asm.push(a);
     }
     let sym = |name: &str, reg: Region| -> Option<u16> {
@@ -465,7 +489,7 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         let a = sym(&codegen::entry_label(l), reg).unwrap();
         let i = (l as usize - 0x8000) * 2;
         dtab[i..i + 2].copy_from_slice(&a.to_be_bytes());
-        let page = reg.bank().map_or(0, |k| P_BANK0 + k as u8);
+        let page = reg.bank().map_or(0, |k| b0 + k as u8);
         dbnk[l as usize - 0x8000] = page;
         entries.insert(l, a);
         entry_banks.insert(l, page);
@@ -509,20 +533,40 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
         }
         Ok(())
     };
-    let mut pages_out: Vec<(u8, Vec<u8>)> = vec![(P_LOW, page_of(&main, 0x0000))];
-    if layout.prg_size == 0x4000 {
-        check_empty(&main, 0x8000, 0x10000, "PRG i banków")?;
-        pages_out.push((P_W1, page_of(&main, 0x4000)));
-        pages_out.push((P_W2, rom.prg.clone()));
+    let mut pages_out: Vec<(u8, Vec<u8>)> = Vec::new();
+    if atari {
+        // pamięć Atari: RAM (zera), kartridż pod swoimi adresami, system w osobnej stronie
+        check_empty(&main, 0x0000, 0xC000, "pamięci Atari")?;
+        check_empty(&main, rt_end as usize, 0x10000, "banków")?;
+        let img = |a: usize| if t.rom[a] { t.image[a] } else { 0 };
+        for (k, p) in [P_LOW, P_W1, P_W2, P_OS].iter().enumerate() {
+            pages_out.push((*p, (k * 0x4000..(k + 1) * 0x4000).map(img).collect()));
+        }
+        let lib = page_of(&main, 0xC000);
+        for (k, a) in bank_asm.iter().enumerate() {
+            check_empty(a, 0xFE00, 0x10000, "urządzeń")?;
+            check_empty(a, 0x0000, rt_end as usize, "poza bankiem")?;
+            let mut p = page_of(a, 0xC000);
+            p[..(rt_end - 0xC000) as usize].copy_from_slice(&lib[..(rt_end - 0xC000) as usize]);
+            pages_out.push((b0 + k as u8, p));
+        }
     } else {
-        check_empty(&main, 0x4000, 0x10000, "PRG i banków")?;
-        pages_out.push((P_W1, rom.prg[..0x4000].to_vec()));
-        pages_out.push((P_W2, rom.prg[0x4000..].to_vec()));
-    }
-    for (k, a) in bank_asm.iter().enumerate() {
-        check_empty(a, 0xFE00, 0x10000, "urządzeń")?;
-        check_empty(a, 0x0000, 0xC000, "poza bankiem")?;
-        pages_out.push((P_BANK0 + k as u8, page_of(a, 0xC000)));
+        let rom = rom.ok_or("brak danych gry NES")?;
+        pages_out.push((P_LOW, page_of(&main, 0x0000)));
+        if t.prg_size == 0x4000 {
+            check_empty(&main, 0x8000, 0x10000, "PRG i banków")?;
+            pages_out.push((P_W1, page_of(&main, 0x4000)));
+            pages_out.push((P_W2, rom.prg.clone()));
+        } else {
+            check_empty(&main, 0x4000, 0x10000, "PRG i banków")?;
+            pages_out.push((P_W1, rom.prg[..0x4000].to_vec()));
+            pages_out.push((P_W2, rom.prg[0x4000..].to_vec()));
+        }
+        for (k, a) in bank_asm.iter().enumerate() {
+            check_empty(a, 0xFE00, 0x10000, "urządzeń")?;
+            check_empty(a, 0x0000, 0xC000, "poza bankiem")?;
+            pages_out.push((b0 + k as u8, page_of(a, 0xC000)));
+        }
     }
     for k in 0..4 {
         pages_out.push((pages.dtab + k, dtab[k as usize * 0x4000..(k as usize + 1) * 0x4000].to_vec()));
@@ -533,17 +577,18 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
     for (k, p) in rev_pages.into_iter().enumerate() {
         pages_out.push((pages.rev + k as u8, p));
     }
-    if !rom.chr.is_empty() {
+    if let Some(rom) = rom.filter(|r| !r.chr.is_empty()) {
         let mut c = rom.chr.clone();
         c.resize(0x4000, 0);
         pages_out.push((pages.chr, c));
     }
-    let disk = build_disk(&pages_out, pages.total)?;
+    let start = if atari { Start::Atari { bank0: b0, tramp: main.symbol("TRAMP").ok_or("brak TRAMP")? } } else { Start::Nes };
+    let disk = build_disk(&pages_out, pages.total, start)?;
 
     let stats = Stats {
         gen: gstats,
         code_bytes,
-        runtime_bytes: (rt_end - RT_BASE) as usize,
+        runtime_bytes: (rt_end - t.rt_base) as usize,
         windows,
         leaders: prog.leaders.len(),
         idle_loops: prog.idle.len(),
@@ -564,56 +609,62 @@ fn asm_err(e: Vec<maszyna_asm::AsmError>) -> String {
 }
 
 /// Źródło biblioteki z parametrami, interpreterem i tablicami odwzorowań.
-fn runtime_source(layout: &Layout, rom: &Rom, prog: &Program, pages: Pages, revn: &[u16; 16]) -> String {
+fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, revn: &[u16]) -> String {
+    let atari = t.is_atari();
+    let stack = if atari { t.rt_base } else { 0x0A00 };
+    let io = if atari { IO_ATARI } else { IO_NES };
     let mut s = RUNTIME
+        .replace("{IO}", io)
+        .replace("{RB}", &format!("${:04X}", t.rb))
+        .replace("{STACK}", &format!("${stack:04X}"))
         .replace("{DTABPG}", &pages.dtab.to_string())
         .replace("{DBNKPG}", &pages.dbnk.to_string())
         .replace("{REVPG}", &pages.rev.to_string())
-        .replace("{BANK0PG}", &P_BANK0.to_string())
+        .replace("{BANK0PG}", &bank0(t).to_string())
         .replace("{PRGW2}", &P_W2.to_string())
-        .replace("{RTBASE}", &format!("${RT_BASE:04X}"))
+        .replace("{RTBASE}", &format!("${:04X}", t.rt_base))
         .replace("{RESET}", &format!("${:04X}", prog.vectors[1]))
         .replace("{IRQ}", &format!("${:04X}", prog.vectors[2]));
-    let rn: Vec<String> = revn.iter().map(|n| format!("${n:04X}")).collect();
-    let _ = writeln!(s, "REVNT   FDB {}", rn.join(","));
-    s.push_str(&card_setup(layout, rom, pages));
-    s.push_str(&interp::generate());
-    // odwzorowania stron NES -> 6809 (odczyt, zapis); $FF = urządzenie/ROM
-    s.push_str("RDMAP\n");
-    for row in 0..16u16 {
-        let v: Vec<String> = (0..16u16)
-            .map(|c| {
-                let h = row * 16 + c;
-                match h {
-                    0x00..=0x1F => format!("${:02X}", h & 7),
-                    0x20..=0x7F => "$FF".into(),
-                    _ => format!("${:02X}", layout.prg6809(h << 8) >> 8),
-                }
-            })
-            .collect();
-        let _ = writeln!(s, "        FCB {}", v.join(","));
+    // zestawy tablic odwrotnych: kod stały + każdy możliwy bank (stały rozmiar biblioteki)
+    let sets = if atari { MAX_BANKS_ATARI + 1 } else { 16 };
+    let rn: Vec<String> = (0..sets).map(|k| format!("${:04X}", revn.get(k).copied().unwrap_or(0))).collect();
+    for c in rn.chunks(16) {
+        if c.as_ptr() == rn.as_ptr() {
+            let _ = writeln!(s, "REVNT   FDB {}", c.join(","));
+        } else {
+            let _ = writeln!(s, "        FDB {}", c.join(","));
+        }
     }
-    s.push_str("WRMAP\n");
-    for row in 0..16u16 {
-        let v: Vec<String> = (0..16u16)
-            .map(|c| {
-                let h = row * 16 + c;
-                if h < 0x20 {
-                    format!("${:02X}", h & 7)
-                } else {
-                    "$FF".into()
-                }
-            })
-            .collect();
-        let _ = writeln!(s, "        FCB {}", v.join(","));
+    if atari {
+        s.push_str(&atari_setup());
+    } else {
+        s.push_str(&card_setup(t, rom.expect("dane gry NES"), pages));
+    }
+    s.push_str(&interp::generate());
+    // odwzorowania stron 6502 -> 6809 (odczyt, zapis); $FF = urządzenie/ROM
+    for (name, f) in [("RDMAP", 0), ("WRMAP", 1)] {
+        s.push_str(name);
+        s.push('\n');
+        for row in 0..16u16 {
+            let v: Vec<String> = (0..16u16)
+                .map(|c| {
+                    let h = row * 16 + c;
+                    format!("${:02X}", if f == 0 { t.rdmap(h) } else { t.wrmap(h) })
+                })
+                .collect();
+            let _ = writeln!(s, "        FCB {}", v.join(","));
+        }
     }
     s.push_str("RT_END\n");
     s
 }
 
+const IO_NES: &str = include_str!("io_nes.asm");
+const IO_ATARI: &str = include_str!("io_atari.asm");
+
 /// Ustawienie karty NES (wywoływane z trampoliny przed startem gry).
-fn card_setup(layout: &Layout, rom: &Rom, pages: Pages) -> String {
-    let p = layout.prg_pages();
+fn card_setup(t: &Target, rom: &Rom, pages: Pages) -> String {
+    let p = prg_pages(t);
     let cfg = 1 | ((rom.chr_ram() as u8) << 1) | (rom.mirroring << 2);
     let chr = if rom.chr_ram() { String::new() } else { format!("        LDA #{}\n        STA $FF8F\n", pages.chr) };
     format!(
@@ -621,6 +672,21 @@ fn card_setup(layout: &Layout, rom: &Rom, pages: Pages) -> String {
          \x20       LDA #{cfg}\n        STA $FF88\n{chr}\
          \x20       LDD #PRECISE\n        STA $FF8A\n        STB $FF8B\n        LDA #$A5\n        STA $FF8E\n        RTS\n",
         p[0], p[1]
+    )
+}
+
+/// Atari: rejestry układów w przestrzeni Maszyny, ustawienie karty Atari i trampolina
+/// (w bibliotece, czyli w każdym banku pod tym samym adresem). Program ładujący włącza
+/// bank 0 w oknie 3 i skacze do TRAMP, która przełącza okna 0-2 na pamięć Atari.
+fn atari_setup() -> String {
+    use target::{ATARI_ANTIC, ATARI_GTIA, ATARI_PIA, ATARI_POKEY};
+    format!(
+        "AGTIA   EQU ${ATARI_GTIA:04X}\nAPOKEY  EQU ${ATARI_POKEY:04X}\nAANTIC  EQU ${ATARI_ANTIC:04X}\nAPIA    EQU ${ATARI_PIA:04X}\nOSPG    EQU {P_OS}\n\
+         CARDSET LDA #{P_LOW}\n        STA $FF90\n        LDA #{P_W1}\n        STA $FF91\n        LDA #{P_W2}\n        STA $FF92\n\
+         \x20       LDA #{P_OS}\n        STA $FF93\n        LDA #1\n        STA $FF88\n\
+         \x20       LDD #PRECISE\n        STA $FF8A\n        STB $FF8B\n        LDA #$A5\n        STA $FF8E\n        RTS\n\
+         TRAMP   LDA #{P_LOW}\n        STA $FF08\n        LDA #{P_W1}\n        STA $FF09\n        LDA #{P_W2}\n        STA $FF0A\n\
+         \x20       LDA #4\n        STA $FF00\n        LDS #STACK\n        JSR CARDSET\n        JMP RT_START\n"
     )
 }
 
@@ -633,9 +699,18 @@ fn trampoline_source() -> String {
     )
 }
 
+/// Jak program ładujący uruchamia grę.
+#[derive(Clone, Copy)]
+enum Start {
+    /// NES: kopiuje trampolinę pod $3F00 (strona 0) i skacze do niej.
+    Nes,
+    /// Atari: włącza bank 0 w oknie 3 i skacze do trampoliny w bibliotece.
+    Atari { bank0: u8, tramp: u16 },
+}
+
 /// Dysk startowy: sektor 0 = nagłówek, potem program ładujący, potem strony.
 /// Program ładujący sprawdza, czy Maszyna ma dość pamięci (`need` stron).
-fn build_disk(pages: &[(u8, Vec<u8>)], need: u8) -> Result<Vec<u8>, String> {
+fn build_disk(pages: &[(u8, Vec<u8>)], need: u8, start: Start) -> Result<Vec<u8>, String> {
     const SEC: usize = 512;
     let tramp_len = 0x40;
     let loader_src = |first_lba: u16, tramp: &[u8]| -> String {
@@ -646,8 +721,18 @@ fn build_disk(pages: &[(u8, Vec<u8>)], need: u8) -> Result<Vec<u8>, String> {
             "LDOK    LDY #PGTAB\n        LDD #FIRST\n        STD LBA\nLD1     LDA ,Y+\n        CMPA #$FF\n        BEQ LDDONE\n        STA $FF0A\n\
              \x20       LDX #$8000\nLD2     LDD LBA\n        JSR $F015\n        BCS LDERR\n        LDD LBA\n        ADDD #1\n        STD LBA\n\
              \x20       LEAX 512,X\n        CMPX #$C000\n        BNE LD2\n        BRA LD1\n\
-             LDDONE  LDA #2\n        STA $FF0A\n        LDX #TRSRC\n        LDY #$3F00\nLD3     LDA ,X+\n        STA ,Y+\n        CMPX #TRSRC+64\n        BNE LD3\n\
-             \x20       ORCC #$50\n        JMP $3F00\nLDERR   LDX #ERRM\n        JSR $F009\n        RTS\nERRM    FCC \"BLAD ODCZYTU DYSKU\"\n        FCB 13,10,0\n\
+             LDDONE  LDA #2\n        STA $FF0A\n        ORCC #$50\n",
+        );
+        match start {
+            Start::Nes => s.push_str(
+                "        LDX #TRSRC\n        LDY #$3F00\nLD3     LDA ,X+\n        STA ,Y+\n        CMPX #TRSRC+64\n        BNE LD3\n        JMP $3F00\n",
+            ),
+            Start::Atari { bank0, tramp } => {
+                let _ = writeln!(s, "        LDA #{bank0}\n        STA $FF0B\n        JMP ${tramp:04X}");
+            }
+        }
+        s.push_str(
+            "LDERR   LDX #ERRM\n        JSR $F009\n        RTS\nERRM    FCC \"BLAD ODCZYTU DYSKU\"\n        FCB 13,10,0\n\
              RAMM    FCC \"ZA MALO PAMIECI (maszyna run --ram 1024)\"\n        FCB 13,10,0\nLBA     FDB 0\n",
         );
         let _ = writeln!(s, "FIRST   EQU {first_lba}");
@@ -662,8 +747,13 @@ fn build_disk(pages: &[(u8, Vec<u8>)], need: u8) -> Result<Vec<u8>, String> {
         }
         s
     };
-    let low = &pages.iter().find(|(p, _)| *p == P_LOW).unwrap().1;
-    let tramp = low[TRAMP as usize..TRAMP as usize + tramp_len].to_vec();
+    let tramp = match start {
+        Start::Nes => {
+            let low = &pages.iter().find(|(p, _)| *p == P_LOW).unwrap().1;
+            low[TRAMP as usize..TRAMP as usize + tramp_len].to_vec()
+        }
+        Start::Atari { .. } => Vec::new(),
+    };
     let mut first = 1u16;
     let mut loader = Vec::new();
     for _ in 0..4 {
@@ -683,7 +773,7 @@ fn build_disk(pages: &[(u8, Vec<u8>)], need: u8) -> Result<Vec<u8>, String> {
     img[2..4].copy_from_slice(&LOAD_ADDR.to_be_bytes());
     img[4..6].copy_from_slice(&LOAD_ADDR.to_be_bytes());
     img[6..8].copy_from_slice(&(first - 1).to_be_bytes());
-    let label = b"NES 6809";
+    let label: &[u8] = if matches!(start, Start::Atari { .. }) { b"ATARI 6809" } else { b"NES 6809" };
     img[0x10..0x10 + label.len()].copy_from_slice(label);
     img[SEC..SEC + loader.len()].copy_from_slice(&loader);
     for (k, (_, data)) in pages.iter().enumerate() {

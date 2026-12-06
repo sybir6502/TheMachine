@@ -1,6 +1,7 @@
 //! Analiza kodu binarnego 6502: odnajdywanie rozkazów, bloki, żywotność
 //! znaczników i pętle czekania.
 
+use super::target::Target;
 use crate::opcodes::{decode, Mnem, Mode, Op};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,13 +78,9 @@ impl Insn {
     }
 }
 
-/// Czy adres NES to rejestr urządzenia (PPU, APU, pady)?
-pub fn is_io(addr: u16) -> bool {
-    (0x2000..=0x401F).contains(&addr)
-}
-
 pub struct Program {
-    pub prg: Vec<u8>,
+    /// Platforma i obraz pamięci stałej.
+    pub target: Target,
     pub insns: BTreeMap<u16, Insn>,
     /// Początki bloków.
     pub leaders: BTreeSet<u16>,
@@ -96,8 +93,6 @@ pub struct Program {
     /// Pętle czekania: adres skoku wstecz -> (okres w cyklach, czy czyta $2002).
     pub idle: BTreeMap<u16, (u32, bool)>,
     pub vectors: [u16; 3],
-    /// Rozmiar PRG-ROM (16 lub 32 KB).
-    pub prg_size: usize,
     /// Rozkazy z adresowaniem pośrednim, które sięgały do urządzeń (z przebiegu wzorcowego).
     pub io_hints: BTreeSet<u16>,
     /// Punkty, w których może zostać przyjęte przerwanie (początki segmentów, wejścia
@@ -111,23 +106,19 @@ pub struct Program {
 pub type Segment = (usize, u32, u8);
 
 impl Program {
-    fn byte(prg: &[u8], addr: u16) -> u8 {
-        prg[(addr as usize - 0x8000) % prg.len()]
-    }
-
     pub fn read(&self, addr: u16) -> u8 {
-        Self::byte(&self.prg, addr)
+        self.target.read(addr)
     }
 
     /// Odnajduje kod osiągalny z wektorów i podanych punktów wejścia.
     pub fn discover(
-        prg: Vec<u8>,
-        prg_size: usize,
+        target: Target,
         extra: &BTreeSet<u16>,
         executed: &BTreeSet<u16>,
         io_hints: &BTreeSet<u16>,
     ) -> Program {
-        let rd = |a: u16| Self::byte(&prg, a);
+        let tg = &target;
+        let rd = |a: u16| tg.read(a);
         let vec = |a: u16| u16::from_le_bytes([rd(a), rd(a + 1)]);
         let vectors = [vec(0xFFFA), vec(0xFFFC), vec(0xFFFE)];
         // procedury „silnika skoków” (zdejmują adres powrotu i skaczą według tablicy
@@ -150,7 +141,7 @@ impl Program {
         let mut tables_done: BTreeSet<u16> = BTreeSet::new();
         loop {
         while let Some(a) = work.pop() {
-            if a < 0x8000 || insns.contains_key(&a) {
+            if !tg.is_rom(a) || insns.contains_key(&a) {
                 continue;
             }
             let opcode = rd(a);
@@ -159,8 +150,8 @@ impl Program {
                 addr: a,
                 op,
                 opcode,
-                b1: rd(a.wrapping_add(1).max(0x8000)),
-                b2: rd(a.wrapping_add(2).max(0x8000)),
+                b1: rd(a.wrapping_add(1)),
+                b2: rd(a.wrapping_add(2)),
             };
             if a as u32 + i.len() as u32 > 0x10000 {
                 continue;
@@ -176,13 +167,11 @@ impl Program {
                         targets.insert(i.word());
                     } else {
                         let p = i.word();
-                        if p >= 0x8000 {
-                            let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
-                            let t = u16::from_le_bytes([rd(p), rd(hi.max(0x8000))]);
-                            if hi >= 0x8000 {
-                                work.push(t);
-                                targets.insert(t);
-                            }
+                        let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
+                        if tg.is_rom(p) && tg.is_rom(hi) {
+                            let t = u16::from_le_bytes([rd(p), rd(hi)]);
+                            work.push(t);
+                            targets.insert(t);
                         }
                     }
                 }
@@ -191,7 +180,7 @@ impl Program {
                     targets.insert(i.word());
                     if engines.contains(&i.word()) {
                         // za JSR tablica adresów, nie kod
-                        for t in Self::inline_table(&rd, i.next()) {
+                        for t in Self::inline_table(tg, i.next()) {
                             work.push(t);
                             dynamic.insert(t);
                         }
@@ -216,7 +205,7 @@ impl Program {
             }
         }
             // tablice skoków (adres-1 na stosie + RTS, albo JMP (wsk)) odczytane z ROM
-            let found = Self::jump_tables(&insns, &rd, &mut tables_done);
+            let found = Self::jump_tables(&insns, tg, &mut tables_done);
             // cele tablic są wejściami dynamicznymi także wtedy, gdy kod już znaleziono inaczej
             dynamic.extend(found.iter().copied());
             let new: Vec<u16> = found.into_iter().filter(|t| !insns.contains_key(t)).collect();
@@ -280,7 +269,7 @@ impl Program {
         }
 
         let mut p = Program {
-            prg,
+            target,
             insns,
             leaders,
             dynamic,
@@ -288,7 +277,6 @@ impl Program {
             live_in: BTreeMap::new(),
             idle: BTreeMap::new(),
             vectors,
-            prg_size,
             io_hints: io_hints.clone(),
             window_points: BTreeSet::new(),
             static_targets: targets,
@@ -312,8 +300,9 @@ impl Program {
     }
 
     /// Czy kod pod `t` wygląda na kod: kilka poprawnych rozkazów oficjalnych.
-    fn looks_like_code(rd: &impl Fn(u16) -> u8, t: u16) -> bool {
-        if t < 0x8000 {
+    fn looks_like_code(tg: &Target, t: u16) -> bool {
+        let rd = |a: u16| tg.read(a);
+        if !tg.is_rom(t) {
             return false;
         }
         // wypełnienie ROM ($EA = NOP, $FF, $00) to nie kod
@@ -370,15 +359,16 @@ impl Program {
     }
 
     /// Tablica adresów za JSR do silnika skoków: kolejne słowa, póki wskazują kod.
-    fn inline_table(rd: &impl Fn(u16) -> u8, start: u16) -> Vec<u16> {
+    fn inline_table(tg: &Target, start: u16) -> Vec<u16> {
+        let rd = |a: u16| tg.read(a);
         let mut out = Vec::new();
         for k in 0..64u16 {
             let a = start.wrapping_add(2 * k);
-            if a < 0x8000 || a == 0xFFFF {
+            if a == 0xFFFF || !tg.is_rom(a) || !tg.is_rom(a + 1) {
                 break;
             }
             let t = u16::from_le_bytes([rd(a), rd(a + 1)]);
-            if !Self::looks_like_code(rd, t) {
+            if !Self::looks_like_code(tg, t) {
                 break;
             }
             out.push(t);
@@ -390,7 +380,8 @@ impl Program {
     /// `LDA hi,X / PHA / LDA lo,X / PHA / RTS` (cel = słowo + 1) oraz
     /// `LDA lo,X / STA p / LDA hi,X / STA p+1 / JMP (p)`. Zwraca adresy celów,
     /// które wyglądają na kod (kolejne wpisy aż do pierwszego niepasującego).
-    fn jump_tables(insns: &BTreeMap<u16, Insn>, rd: &impl Fn(u16) -> u8, done: &mut BTreeSet<u16>) -> Vec<u16> {
+    fn jump_tables(insns: &BTreeMap<u16, Insn>, tg: &Target, done: &mut BTreeSet<u16>) -> Vec<u16> {
+        let rd = |a: u16| tg.read(a);
         let seq = |start: u16, n: usize| -> Option<Vec<Insn>> {
             let mut v = Vec::new();
             let mut pc = start;
@@ -402,7 +393,7 @@ impl Program {
             Some(v)
         };
         let looks_like_code = |t: u16| -> bool {
-            if t < 0x8000 {
+            if !tg.is_rom(t) {
                 return false;
             }
             let mut pc = t;
@@ -421,13 +412,13 @@ impl Program {
             }
             true
         };
-        let indexed_lda = |i: &Insn| i.op.mnem == Mnem::Lda && matches!(i.op.mode, Mode::Abx | Mode::Aby) && i.word() >= 0x8000;
+        let indexed_lda = |i: &Insn| i.op.mnem == Mnem::Lda && matches!(i.op.mode, Mode::Abx | Mode::Aby) && tg.is_rom(i.word());
         let mut out = Vec::new();
         let add_table = |hi: u16, lo: u16, plus: u16, out: &mut Vec<u16>| {
             let step = if hi == lo.wrapping_add(1) || lo == hi.wrapping_add(1) { 2 } else { 1 };
             for k in 0..128u16 {
                 let (h, l) = (hi.wrapping_add(k * step), lo.wrapping_add(k * step));
-                if h < 0x8000 || l < 0x8000 {
+                if !tg.is_rom(h) || !tg.is_rom(l) {
                     break;
                 }
                 let t = u16::from_le_bytes([rd(l), rd(h)]).wrapping_add(plus);
@@ -482,7 +473,7 @@ impl Program {
                 } else {
                     let p = i.word();
                     let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
-                    if p >= 0x8000 && hi >= 0x8000 {
+                    if self.target.is_rom(p) && self.target.is_rom(hi) {
                         Some(vec![u16::from_le_bytes([self.read(p), self.read(hi)])])
                     } else {
                         None
@@ -568,9 +559,11 @@ impl Program {
                     break;
                 }
                 if let Some(addr) = j.static_addr().filter(|_| j.op.mnem != Jmp) {
-                    if addr == 0x2002 || (0x2000..0x4000).contains(&addr) && addr & 7 == 2 {
+                    let tg = &self.target;
+                    let bad = if tg.is_atari() { addr >= 0xC000 } else { addr >= 0x2000 };
+                    if tg.idle_status(addr) {
                         status = true;
-                    } else if addr >= 0x2000 {
+                    } else if bad || tg.is_io(addr) {
                         ok = false;
                         break;
                     }
@@ -605,11 +598,7 @@ impl Program {
 
     /// Czy zakres [b, b+255] odwzorowuje się w pamięci Maszyny liniowo?
     pub fn linear(&self, b: u16) -> bool {
-        let end = b as u32 + 255;
-        if end <= 0x07FF {
-            return true;
-        }
-        b >= 0x8000 && end <= 0xFFFF && (self.prg_size == 0x8000 || (b & 0xC000) as u32 == (end & 0xC000))
+        self.target.linear(b).is_some()
     }
 
     /// Rozkazy, których tłumacz nie przekłada (oddaje interpreterowi).
@@ -628,9 +617,9 @@ impl Program {
     }
 
     /// Rozkaz sięga do rejestru urządzenia pod stałym adresem?
-    pub fn static_io(i: &Insn) -> bool {
+    pub fn static_io(&self, i: &Insn) -> bool {
         matches!(i.op.mode, Mode::Zp | Mode::Abs)
-            && is_io(i.static_addr().unwrap())
+            && self.target.is_io(i.static_addr().unwrap())
             && (i.op.mnem.reads_mem() || i.op.mnem.writes_mem())
     }
 
@@ -643,10 +632,11 @@ impl Program {
             return false;
         }
         match i.op.mode {
-            Mode::Zp | Mode::Abs => Self::static_io(i),
+            Mode::Zp | Mode::Abs => self.static_io(i),
             Mode::Abx | Mode::Aby => {
                 let b = i.word() as u32;
-                b + 255 >= 0x2000 && b <= 0x401F
+                let (lo, hi) = self.target.io_range();
+                b + 255 >= lo as u32 && b <= hi as u32
             }
             Mode::Izx | Mode::Izy => self.io_hints.contains(&i.addr),
             _ => false,

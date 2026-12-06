@@ -7,7 +7,7 @@
 //! zostały zepsute przez pomocnicze rozkazy 6809.
 
 use super::analysis::{Insn, Program, FALL, FC, FN, FV, FZ};
-use super::Layout;
+use super::target::Loc;
 use crate::opcodes::{Mnem, Mode};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,7 +77,6 @@ struct NzFrom {
 
 pub struct Gen<'a> {
     pub prog: &'a Program,
-    pub layout: &'a Layout,
     /// Wymagane warianty wejść dla każdego bloku.
     pub variants: &'a BTreeMap<u16, BTreeSet<Variant>>,
     pub uniq: u32,
@@ -108,19 +107,6 @@ fn idx_extra(off: i64) -> u16 {
     } else {
         2
     }
-}
-
-/// Gdzie leży bajt pamięci NES (adres stały).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Loc {
-    /// RAM w stronie zerowej (adresowanie bezpośrednie 6809).
-    Dp(u8),
-    /// RAM lub PRG pod adresem 6809.
-    Mem(u16, bool),
-    /// Rejestr urządzenia pod adresem 6809.
-    Io(u16),
-    /// Pusta szyna (odczyt = starszy bajt adresu).
-    Open(u8),
 }
 
 /// Operand rozkazu 6809 przygotowany do użycia.
@@ -160,10 +146,9 @@ impl Opnd {
 }
 
 impl<'a> Gen<'a> {
-    pub fn new(prog: &'a Program, layout: &'a Layout, variants: &'a BTreeMap<u16, BTreeSet<Variant>>) -> Self {
+    pub fn new(prog: &'a Program, variants: &'a BTreeMap<u16, BTreeSet<Variant>>) -> Self {
         Gen {
             prog,
-            layout,
             variants,
             uniq: 0,
             revcount: 0,
@@ -202,36 +187,17 @@ impl<'a> Gen<'a> {
     }
 
     fn loc(&self, a: u16) -> Loc {
-        match a {
-            0x0000..=0x1FFF => {
-                let r = a & 0x7FF;
-                if r < 0x100 {
-                    Loc::Dp(r as u8)
-                } else {
-                    Loc::Mem(r, true)
-                }
-            }
-            0x2000..=0x3FFF => Loc::Io(0xFF80 + (a & 7)),
-            0x4000..=0x401F => Loc::Io(0xFFA0 + (a - 0x4000)),
-            0x4020..=0x7FFF => Loc::Open((a >> 8) as u8),
-            _ => Loc::Mem(self.layout.prg6809(a), false),
-        }
+        self.prog.target.loc(a)
     }
 
     /// Zakres [b, b+255] odwzorowany liniowo? Zwraca (adres 6809 dla b, czy RAM).
     fn linear(&self, b: u16) -> Option<(u16, bool)> {
-        let end = b as u32 + 255;
-        if end <= 0x07FF {
-            return Some((b, true));
-        }
-        if b >= 0x8000 && end <= 0xFFFF {
-            let m0 = self.layout.prg6809(b) as u32;
-            let m1 = self.layout.prg6809(end as u16) as u32;
-            if m1 == m0 + 255 {
-                return Some((m0 as u16, false));
-            }
-        }
-        None
+        self.prog.target.linear(b)
+    }
+
+    /// Adres 6809 zmiennej biblioteki (przesunięcie od R_XH).
+    fn r(&self, off: u16) -> u16 {
+        self.prog.target.r(off)
     }
 
     // ------------------------------------------------------------------
@@ -306,10 +272,15 @@ impl<'a> Gen<'a> {
                     Loc::Mem(m, _) => (Opnd::Ext(m), 0),
                     Loc::Io(r) => (Opnd::Ext(r), 0),
                     Loc::Open(v) => (Opnd::Imm(v), 0),
+                    Loc::Far => {
+                        self.i(format!("LDX #${a:04X}"), 3);
+                        self.i("JSR MAPRD", 3);
+                        (Opnd::PtrX, 0)
+                    }
                 }
             }
             Mode::Zpx | Mode::Zpy => {
-                let r = if i.op.mode == Mode::Zpx { 0x0801 } else { 0x0803 };
+                let r = self.r(if i.op.mode == Mode::Zpx { 1 } else { 3 });
                 if c_free {
                     self.i(format!("LDB >${r:04X}"), 3);
                     self.i(format!("ADDB #${:02X}", i.b1.wrapping_sub(0x80)), 2);
@@ -322,7 +293,7 @@ impl<'a> Gen<'a> {
             }
             Mode::Abx | Mode::Aby => {
                 let b = i.word();
-                let rh = if i.op.mode == Mode::Abx { 0x0800 } else { 0x0802 };
+                let rh = self.r(if i.op.mode == Mode::Abx { 0 } else { 2 });
                 match self.linear(b) {
                     Some((m, _)) => {
                         self.i(format!("LDX >${rh:04X}"), 3);
@@ -382,11 +353,11 @@ impl<'a> Gen<'a> {
                     Loc::Dp(z) => Some((Opnd::Dp(z), 0, true)),
                     Loc::Mem(m, ram) => Some((Opnd::Ext(m), 0, ram)),
                     Loc::Io(r) => Some((Opnd::Ext(r), 0, true)),
-                    Loc::Open(_) => None,
+                    Loc::Open(_) | Loc::Far => None,
                 }
             }
             Mode::Zpx | Mode::Zpy => {
-                let r = if i.op.mode == Mode::Zpx { 0x0801 } else { 0x0803 };
+                let r = self.r(if i.op.mode == Mode::Zpx { 1 } else { 3 });
                 if c_free && !b_value {
                     self.i(format!("LDB >${r:04X}"), 3);
                     self.i(format!("ADDB #${:02X}", i.b1.wrapping_sub(0x80)), 2);
@@ -399,7 +370,7 @@ impl<'a> Gen<'a> {
             }
             Mode::Abx | Mode::Aby => {
                 let b = i.word();
-                let rh = if i.op.mode == Mode::Abx { 0x0800 } else { 0x0802 };
+                let rh = self.r(if i.op.mode == Mode::Abx { 0 } else { 2 });
                 match self.linear(b) {
                     Some((m, ram)) => {
                         self.i(format!("LDX >${rh:04X}"), 3);
@@ -440,12 +411,12 @@ impl<'a> Gen<'a> {
     /// Kopia znacznika V (R_VS, układ CC 6809) po rozkazie, który ustawia V.
     fn save_v(&mut self) {
         self.i("TFR CC,B", 2);
-        self.i("STB >$0830", 3);
+        self.i(format!("STB >${:04X}", self.r(0x30)), 3);
         self.i("TFR B,CC", 2);
     }
 
-    fn static_io(i: &Insn) -> bool {
-        Program::static_io(i)
+    fn static_io(&self, i: &Insn) -> bool {
+        self.prog.static_io(i)
     }
 
     /// Generuje kod bloku zaczynającego się w `start`.
@@ -595,7 +566,7 @@ impl<'a> Gen<'a> {
                 if matches!(m, Bvc | Bvs) {
                     // V w CC := V z kopii R_VS (pozostałe znaczniki bez zmian)
                     self.i("PSHS CC", 2);
-                    self.i("LDB >$0830", 3);
+                    self.i(format!("LDB >${:04X}", self.r(0x30)), 3);
                     self.i("ANDB #$02", 2);
                     self.i("PSHS B", 2);
                     self.i("LDB 1,S", 2);
@@ -765,7 +736,7 @@ impl<'a> Gen<'a> {
             Ldx | Ldy | Lax => {
                 let g = self.guard_begin(FN | FZ | FV | if c_free { FC } else { 0 }, FN | FZ, live);
                 let (op, _) = self.read_operand(i, c_free).unwrap();
-                let dst = if m == Ldy { 0x0803 } else { 0x0801 };
+                let dst = self.r(if m == Ldy { 3 } else { 1 });
                 if m == Lax {
                     self.i(format!("LDA {}", op.text()), op.size());
                     self.i(format!("STA >${dst:04X}"), 3);
@@ -783,7 +754,7 @@ impl<'a> Gen<'a> {
             Cpx | Cpy => {
                 let g = self.guard_begin(FN | FZ | FV, FN | FZ | FC, live);
                 let (op, _) = self.read_operand(i, false).unwrap();
-                let r = if m == Cpx { 0x0801 } else { 0x0803 };
+                let r = self.r(if m == Cpx { 1 } else { 3 });
                 self.i(format!("LDB >${r:04X}"), 3);
                 self.i(format!("CMPB {}", op.text()), op.size());
                 self.guard_end(g);
@@ -821,7 +792,7 @@ impl<'a> Gen<'a> {
                 }
                 // zapis do ROM/pustej szyny (znany statycznie) nic nie robi – bez kodu
                 let ignored = match i.op.mode {
-                    Mode::Zp | Mode::Abs => matches!(self.loc(i.static_addr().unwrap()), Loc::Mem(_, false) | Loc::Open(_)),
+                    Mode::Zp | Mode::Abs => matches!(self.loc(i.static_addr().unwrap()), Loc::Mem(_, false) | Loc::Open(_) | Loc::Far),
                     Mode::Abx | Mode::Aby => matches!(self.linear(i.word()), Some((_, false))),
                     _ => false,
                 };
@@ -844,13 +815,13 @@ impl<'a> Gen<'a> {
                             Sta => self.i(format!("STA {}", op.text()), op.size()),
                             _ => {
                                 let src = match m {
-                                    Stx => ">$0801".to_string(),
-                                    Sty => ">$0803".to_string(),
+                                    Stx => format!(">${:04X}", self.r(1)),
+                                    Sty => format!(">${:04X}", self.r(3)),
                                     _ => String::new(),
                                 };
                                 if m == Sax {
                                     self.i("PSHS A", 2);
-                                    self.i("ANDA >$0801", 3);
+                                    self.i(format!("ANDA >${:04X}", self.r(1)), 3);
                                     self.i(format!("STA {}", op.text()), op.size());
                                     self.i("PULS A", 2);
                                 } else {
@@ -899,19 +870,26 @@ impl<'a> Gen<'a> {
                 let (op, writable) = match place {
                     Some((op, _, ram)) => (op, ram),
                     None => {
-                        // pusta szyna: wartość = starszy bajt adresu, zapis ignorowany
-                        let v = (i.word() >> 8) as u8;
-                        self.i(format!("LDB #${v:02X}"), 2);
-                        self.i("STB >$0811", 3);
-                        (Opnd::Ext(0x0811), false)
+                        // pusta szyna (stała wartość) albo ROM poza oknami; zapis ignorowany
+                        let a = i.static_addr().unwrap();
+                        match self.loc(a) {
+                            Loc::Open(v) => self.i(format!("LDB #${v:02X}"), 2),
+                            _ => {
+                                self.i(format!("LDX #${a:04X}"), 3);
+                                self.i("JSR MAPRD", 3);
+                                self.i("LDB ,X", 2);
+                            }
+                        }
+                        self.i(format!("STB >${:04X}", self.r(0x11)), 3);
+                        (Opnd::Ext(self.r(0x11)), false)
                     }
                 };
-                let io = Self::static_io(i);
+                let io = self.static_io(i);
                 let (op, copy_back) = if !writable || io {
                     // ROM/urządzenie: działaj na kopii w R_IOB
                     self.i(format!("LDB {}", op.text()), op.size());
-                    self.i("STB >$0811", 3);
-                    (Opnd::Ext(0x0811), if io { Some(op) } else { None })
+                    self.i(format!("STB >${:04X}", self.r(0x11)), 3);
+                    (Opnd::Ext(self.r(0x11)), if io { Some(op) } else { None })
                 } else {
                     (op, None)
                 };
@@ -928,7 +906,7 @@ impl<'a> Gen<'a> {
                 self.i(format!("{shift} {ot}"), osz);
                 if let Some(io_op) = copy_back {
                     self.i("PSHS CC", 2);
-                    self.i("LDB >$0811", 3);
+                    self.i(format!("LDB >${:04X}", self.r(0x11)), 3);
                     self.i(format!("STB {}", io_op.text()), io_op.size());
                     self.i("PULS CC", 2);
                 }
@@ -956,23 +934,23 @@ impl<'a> Gen<'a> {
             }
             Inx | Iny | Dex | Dey => {
                 let (mn, r) = match m {
-                    Inx => ("INC", 0x0801),
-                    Iny => ("INC", 0x0803),
-                    Dex => ("DEC", 0x0801),
-                    _ => ("DEC", 0x0803),
+                    Inx => ("INC", self.r(1)),
+                    Iny => ("INC", self.r(3)),
+                    Dex => ("DEC", self.r(1)),
+                    _ => ("DEC", self.r(3)),
                 };
                 let g = self.guard_begin(FV, FN | FZ, live);
                 self.i(format!("{mn} >${r:04X}"), 3);
                 self.guard_end(g);
-                self.nz = if r == 0x0801 { NzFrom { x: true, ..Default::default() } } else { NzFrom { y: true, ..Default::default() } };
+                self.nz = if r == self.r(1) { NzFrom { x: true, ..Default::default() } } else { NzFrom { y: true, ..Default::default() } };
             }
             Tax | Tay | Txa | Tya => {
                 let g = self.guard_begin(FV, FN | FZ, live);
                 match m {
-                    Tax => self.i("STA >$0801", 3),
-                    Tay => self.i("STA >$0803", 3),
-                    Txa => self.i("LDA >$0801", 3),
-                    _ => self.i("LDA >$0803", 3),
+                    Tax => self.i(format!("STA >${:04X}", self.r(1)), 3),
+                    Tay => self.i(format!("STA >${:04X}", self.r(3)), 3),
+                    Txa => self.i(format!("LDA >${:04X}", self.r(1)), 3),
+                    _ => self.i(format!("LDA >${:04X}", self.r(3)), 3),
                 }
                 self.guard_end(g);
                 self.nz = match m {
@@ -1033,7 +1011,7 @@ impl<'a> Gen<'a> {
                 // nieudokumentowane NOP z operandem czytają pamięć (kara za stronę,
                 // odczyt rejestru urządzenia ze skutkami ubocznymi)
                 if !matches!(i.op.mode, Mode::Imp | Mode::Imm) {
-                    let static_io = Self::static_io(i);
+                    let static_io = self.static_io(i);
                     let needs_code = static_io || matches!(i.op.mode, Mode::Abx | Mode::Aby | Mode::Izx | Mode::Izy);
                     if needs_code {
                         let g = self.guard_begin(FN | FZ | FV, 0, live);
@@ -1069,9 +1047,9 @@ impl<'a> Gen<'a> {
             Axs => {
                 let g = self.guard_begin(FV, FN | FZ | FC, live);
                 self.i("PSHS A", 2);
-                self.i("ANDA >$0801", 3);
+                self.i(format!("ANDA >${:04X}", self.r(1)), 3);
                 self.i(format!("SUBA #${:02X}", i.b1), 2);
-                self.i("STA >$0801", 3);
+                self.i(format!("STA >${:04X}", self.r(1)), 3);
                 self.i("PULS A", 2);
                 self.guard_end(g);
                 self.cinv = true;
