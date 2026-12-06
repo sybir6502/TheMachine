@@ -33,9 +33,10 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   picture chip, 2A03-style sound, pads) provides the hardware; `nes2m compare` and
   `nes2m side` prove frame by frame that the result is identical to an NES
   ([docs/en/NES.md](docs/en/NES.md))
-* **Atari 800 cartridges** (in progress, stage 3 of 4 done): an Atari card (ANTIC, GTIA,
+* **Atari 800 software**: an Atari card (ANTIC, GTIA,
   POKEY and PIA-style chips), a reference emulator with AltirraOS (or the Machine's own
-  Atari system), built-in Altirra BASIC, 8 and 16 KB cartridges, and the 6502 → 6809
+  Atari system), built-in Altirra BASIC, 8 and 16 KB cartridges, bank-switched XEGS and
+  MegaCart cartridges, `.xex` programs (with code in RAM), and the 6502 → 6809
   translator: `atari2m translate` makes a boot disk,
   `atari2m compare` and `atari2m side` check it frame by frame against the reference
   ([docs/en/ATARI.md](docs/en/ATARI.md))
@@ -177,7 +178,7 @@ Details, results and limitations: [docs/en/NES.md](docs/en/NES.md).
 
 ### Atari 800 cartridges
 
-Work in progress: the same path as for the NES, for Atari 800 cartridges. There is an
+The same path as for the NES, for Atari 800 cartridges and `.xex` programs. There is an
 Atari card, a reference emulator with AltirraOS and Altirra BASIC (free replacements, so
 the Atari ROM is not needed; `--os maszyna` selects the Machine's own small system), a
 6502 assembler, a test cartridge and the translator:
@@ -189,6 +190,8 @@ the Atari ROM is not needed; `--os maszyna` selects the Machine's own small syst
 ./target/release/maszyna run --disk demo --video --ram 1024 --sound   # then B in the monitor
 ./target/release/atari2m side demo.rom                     # reference and Machine side by side
 ./target/release/atari2m side basic --trace 3000           # Altirra BASIC; keys go to both sides
+./target/release/atari2m asm sw/atari/xexdemo.asm -o xexdemo.xex
+./target/release/atari2m compare xexdemo.xex --frames 300  # .xex program loaded into RAM
 ```
 
 ![The test cartridge: reference and the Machine side by side](docs/img/atari_side.png)

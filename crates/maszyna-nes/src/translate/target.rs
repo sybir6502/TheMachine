@@ -11,6 +11,65 @@ pub enum Kind {
     Atari,
 }
 
+/// Atari: przełączanie banków kartridża (zapis pod `$D500-$D5FF`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Banking {
+    /// Zwykły kartridż 8 lub 16 KB.
+    None,
+    /// XEGS: banki 8 KB w `$8000-$9FFF` (numer = wartość & (banki-1)), ostatni bank
+    /// na stałe w `$A000-$BFFF`; `switchable` – bit 7 wyłącza kartridż (RAM).
+    Xegs { banks: usize, switchable: bool },
+    /// MegaCart: banki 16 KB w `$8000-$BFFF`, bit 7 wyłącza kartridż.
+    Mega { banks: usize },
+}
+
+impl Banking {
+    /// Liczba banków (1 – bez przełączania).
+    pub fn banks(&self) -> usize {
+        match *self {
+            Banking::None => 1,
+            Banking::Xegs { banks, .. } | Banking::Mega { banks } => banks,
+        }
+    }
+
+    /// Okno przełączane `[od, do)`.
+    pub fn window(&self) -> (u16, u32) {
+        match self {
+            Banking::None => (0, 0),
+            Banking::Xegs { .. } => (0x8000, 0xA000),
+            Banking::Mega { .. } => (0x8000, 0xC000),
+        }
+    }
+
+    /// Czy bit 7 zapisu wyłącza kartridż.
+    pub fn can_disable(&self) -> bool {
+        matches!(self, Banking::Xegs { switchable: true, .. } | Banking::Mega { .. })
+    }
+
+    /// Stan po zapisie wartości `v` pod `$D5xx`: (bank, kartridż włączony).
+    pub fn select(&self, v: u8) -> (usize, bool) {
+        let bank = v as usize & (self.banks() - 1);
+        (bank, !(self.can_disable() && v & 0x80 != 0))
+    }
+
+    /// Obraz 16 KB `$8000-$BFFF` przy banku `k` (`data` – cały kartridż).
+    pub fn view(&self, data: &[u8], k: usize) -> Vec<u8> {
+        match *self {
+            Banking::None => {
+                let mut v = vec![0xFF; 0x4000 - data.len()];
+                v.extend_from_slice(data);
+                v
+            }
+            Banking::Xegs { banks, .. } => {
+                let mut v = data[k * 0x2000..(k + 1) * 0x2000].to_vec();
+                v.extend_from_slice(&data[(banks - 1) * 0x2000..banks * 0x2000]);
+                v
+            }
+            Banking::Mega { .. } => data[k * 0x4000..(k + 1) * 0x4000].to_vec(),
+        }
+    }
+}
+
 /// Gdzie leży bajt pamięci 6502 (adres stały).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loc {
@@ -49,6 +108,12 @@ pub struct Target {
     /// Bajty RAM, w których może leżeć tłumaczony kod (np. segmenty `.xex`; obraz
     /// w `image` – zawartość oczekiwana, pilnowana w czasie działania).
     pub ram_code: Vec<bool>,
+    /// Atari: przełączanie banków kartridża i pełny obraz kartridża.
+    pub banking: Banking,
+    pub cart_data: Vec<u8>,
+    /// Bank pokazany w oknie przełączanym (`Some` – program tłumaczony dla tego banku:
+    /// kod tylko w oknie; `None` – kod poza oknem).
+    pub bank: Option<usize>,
 }
 
 /// Rejestry karty Atari w przestrzeni Maszyny.
@@ -67,7 +132,7 @@ impl Target {
         let mut image = vec![0u8; 0x10000];
         image[0x8000..].copy_from_slice(&prg_image);
         let rom = (0..0x10000).map(|a| a >= 0x8000).collect();
-        Target { kind: Kind::Nes, image, rom, prg_size, ram_end: 0x0800, cart: (0x8000, 0x10000), rb: 0x0800, rt_base: 0x0A00, program: Vec::new(), ram_code: vec![false; 0x10000] }
+        Target { kind: Kind::Nes, image, rom, prg_size, ram_end: 0x0800, cart: (0x8000, 0x10000), rb: 0x0800, rt_base: 0x0A00, program: Vec::new(), ram_code: vec![false; 0x10000], banking: Banking::None, cart_data: Vec::new(), bank: None }
     }
 
     /// Atari 800: kartridż `cart` od `base` i system operacyjny od `$D800`.
@@ -81,7 +146,7 @@ impl Target {
         image[os_at..].copy_from_slice(os);
         rom[os_at..].iter_mut().for_each(|r| *r = true);
         let ram_end = if cart.is_empty() { 0xC000 } else { base };
-        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xFC00, rt_base: 0xC000, program: Vec::new(), ram_code: vec![false; 0x10000] }
+        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xFC00, rt_base: 0xC000, program: Vec::new(), ram_code: vec![false; 0x10000], banking: Banking::None, cart_data: Vec::new(), bank: None }
     }
 
     pub fn is_atari(&self) -> bool {
@@ -99,10 +164,67 @@ impl Target {
         self.rom[a as usize]
     }
 
-    /// Czy pod adresem może leżeć tłumaczony kod (ROM albo kod w RAM)?
+    /// ROM, którego treść się nie zmienia (poza oknem banków kartridża).
+    #[inline]
+    pub fn is_fixed_rom(&self, a: u16) -> bool {
+        self.rom[a as usize] && !(self.banking != Banking::None && self.in_window(a))
+    }
+
+    /// Czy pod adresem może leżeć tłumaczony kod (ROM albo kod w RAM)? Przy
+    /// kartridżu z bankami: w oknie przełączanym tylko w programie banku, poza
+    /// oknem tylko w programie głównym.
     #[inline]
     pub fn is_code(&self, a: u16) -> bool {
+        if self.in_window(a) != self.bank.is_some() {
+            return false;
+        }
         self.rom[a as usize] || self.ram_code[a as usize]
+    }
+
+    /// Adres w oknie przełączanym kartridża.
+    #[inline]
+    pub fn in_window(&self, a: u16) -> bool {
+        let (lo, hi) = self.banking.window();
+        a >= lo && (a as u32) < hi
+    }
+
+    /// Atari, kartridż z bankami: obraz z bankiem `k` w oknie (program tego banku).
+    pub fn with_bank(&self, k: usize) -> Target {
+        let mut t = self.clone();
+        let v = self.banking.view(&self.cart_data, k);
+        t.image[0x8000..0xC000].copy_from_slice(&v);
+        t.bank = Some(k);
+        t
+    }
+
+    /// Atari: kartridż z bankami (`data` – cały obraz); okno pokazuje bank 0.
+    pub fn atari_banked(data: &[u8], banking: Banking, os: &[u8]) -> Target {
+        let view = banking.view(data, 0);
+        let mut t = Target::atari(&view, 0x8000, os);
+        t.banking = banking;
+        t.cart_data = data.to_vec();
+        t
+    }
+
+    /// Zapis pod adres sterujący kartridżem (`$D5xx`), gdy ma banki.
+    pub fn is_cctl(&self, a: u16) -> bool {
+        self.banking != Banking::None && a >> 8 == 0xD5
+    }
+
+    /// Zapis, który musi przejść przez bibliotekę (przełączenie banku albo RAM pod
+    /// kartridżem, który można wyłączyć).
+    pub fn lib_store(&self, a: u16) -> bool {
+        self.is_cctl(a) || (self.banking.can_disable() && (0x8000..0xC000).contains(&a))
+    }
+
+    /// Zakres `[b, b+255]` dotyka adresów [`Self::lib_store`]?
+    pub fn lib_store_range(&self, b: u16) -> bool {
+        if self.banking == Banking::None {
+            return false;
+        }
+        let e = (b as u32 + 255).min(0xFFFF) as u16;
+        let (p0, p1) = (b >> 8, e >> 8);
+        (p0..=p1).any(|p| self.lib_store(p << 8))
     }
 
     /// Atari: kod w RAM (`segs` – adres i bajty, w kolejności ładowania; później

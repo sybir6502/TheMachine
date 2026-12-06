@@ -194,6 +194,17 @@ RT_GOINT
         LEAS 2,S
         JMP I_ENTER
 
+;  Skok do kodu w innej przestrzeni (bank kartridża): adres 6502 za JSR (FDB);
+;  blok z tablicy skoków (bieżący bank), bez bloku – interpreter. Zachowuje A i CC.
+RT_GOTO PSHS CC,A
+        LDX 2,S
+        LDX ,X
+        LDD ,S                  ; CC, A na miejsce adresu powrotu
+        STD 2,S
+        LEAS 2,S
+        TFR X,D
+        JMP RT_DISP
+
 ;  Zatrzymanie (np. rozkaz KIL): adres NES za JSR
 RT_HALT LDX ,S
         LDD ,X

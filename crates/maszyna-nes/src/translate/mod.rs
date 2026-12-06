@@ -31,7 +31,7 @@ pub mod target;
 use crate::ines::Rom;
 use analysis::Program;
 use codegen::{BlockCode, Gen, GenStats, Line, Variant};
-use target::{Kind, Target};
+use target::{Banking, Kind, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -86,13 +86,29 @@ pub struct Pages {
     pub gbit: u8,
     /// Atari: plik portu programu.
     pub xpg: u8,
+    /// Kartridż z bankami: tablice skoków okna (`wndt` stron na bank z kodem), strony
+    /// banku kodu (jedna na bank z kodem), obrazy okna dla banków 1.. (bank 0 – strona
+    /// P_W2) i RAM pod wyłączonym kartridżem.
+    pub wdt: u8,
+    pub wndt: u8,
+    pub wdb: u8,
+    pub combo: u8,
+    pub cram: u8,
     pub total: u8,
+    /// Liczba stron bez obcięcia do 255 (sprawdzenie, czy program się mieści).
+    pub need: usize,
 }
 
 impl Pages {
     /// `atari`: tablice skoków na całe 64 KB (kod także w RAM), `nguard` – strony
     /// kodu w RAM, `nprog` – strony pliku programu.
     pub fn new(bank0: u8, banks: usize, atari: bool, nguard: usize, nprog: usize) -> Pages {
+        Self::with_window(bank0, banks, atari, nguard, nprog, Banking::None, 0)
+    }
+
+    /// Jak [`Pages::new`], z tablicami okna kartridża z bankami (`wcode` – liczba banków
+    /// z kodem; banki bez kodu mają wspólne puste tablice, ostatnie).
+    pub fn with_window(bank0: u8, banks: usize, atari: bool, nguard: usize, nprog: usize, w: Banking, wcode: usize) -> Pages {
         let (ndtab, ndbnk) = if atari { (8, 4) } else { (4, 2) };
         let dtab = bank0 + banks as u8;
         let dbnk = dtab + ndtab;
@@ -102,7 +118,18 @@ impl Pages {
         let ngexp = nguard.div_ceil(64) as u8;
         let gbit = gexp + ngexp;
         let xpg = gbit + (nguard > 0) as u8;
-        Pages { banks, dtab, ndtab, dbnk, ndbnk, rev, chr, gexp, gbit, xpg, total: xpg + nprog as u8 }
+        let wdt = xpg + nprog as u8;
+        let (wb, wn) = match w {
+            Banking::None => (0, 0),
+            _ => (w.banks(), ((w.window().1 - w.window().0 as u32) / 0x2000) as usize),
+        };
+        let wt = if wb > 0 { wcode + 1 } else { 0 };
+        let wdb = wdt as usize + wt * wn;
+        let combo = wdb + wt;
+        let cram = combo + wb.saturating_sub(1);
+        let need = cram + w.can_disable() as usize;
+        let b = |v: usize| v.min(255) as u8;
+        Pages { banks, dtab, ndtab, dbnk, ndbnk, rev, chr, gexp, gbit, xpg, wdt, wndt: wn as u8, wdb: b(wdb), combo: b(combo), cram: b(cram), total: b(need), need }
     }
 }
 
@@ -119,6 +146,16 @@ pub struct Options {
     pub io_sites: BTreeSet<u16>,
     /// Atari: kod ładowany do RAM (adres, bajty – w kolejności ładowania).
     pub ram_code: Vec<(u16, Vec<u8>)>,
+    /// Kartridż z bankami: wskazówki przebiegu wzorcowego dla kodu w oknie, według banku.
+    pub bank_hints: BTreeMap<usize, BankHints>,
+}
+
+/// Wskazówki dla kodu jednego banku kartridża (adresy w oknie przełączanym).
+#[derive(Clone, Debug, Default)]
+pub struct BankHints {
+    pub entries: BTreeSet<u16>,
+    pub executed: BTreeSet<u16>,
+    pub io_sites: BTreeSet<u16>,
 }
 
 pub struct Output {
@@ -133,6 +170,8 @@ pub struct Output {
     pub entry_banks: BTreeMap<u16, u8>,
     /// Symbole części stałej (biblioteka, interpreter) – do diagnostyki.
     pub symbols: BTreeMap<String, u16>,
+    /// Najmniejszy RAM Maszyny (KB) potrzebny programowi (`maszyna run --ram`).
+    pub ram_kb: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -201,8 +240,9 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
 
 /// Tłumaczy program Atari 800: kartridż (`cart` od `base`, może być pusty) i system
 /// operacyjny `os` (koniec pod `$FFFF`).
-pub fn translate_atari(cart: &[u8], base: u16, os: &[u8], program: &[u8], opts: &Options) -> Result<Output, String> {
-    let mut t = Target::atari(cart, base, os);
+/// Kartridż z bankami (`banking` różne od `None`): `cart` – cały obraz.
+pub fn translate_atari(cart: &[u8], base: u16, banking: Banking, os: &[u8], program: &[u8], opts: &Options) -> Result<Output, String> {
+    let mut t = if banking == Banking::None { Target::atari(cart, base, os) } else { Target::atari_banked(cart, banking, os) };
     t.program = program.to_vec();
     t.add_ram_code(&opts.ram_code);
     translate_target(&t, None, opts)
@@ -245,6 +285,42 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
             extra.insert(i.next());
         }
     };
+    // kartridż z bankami: osobny program dla każdego banku (kod w oknie), wejścia –
+    // skoki z kodu poza oknem i wskazówki; skoki z banków poza okno – wejścia
+    // programu głównego (powtarzane, aż się ustali)
+    let mut bank_progs: Vec<Program> = Vec::new();
+    if tt.banking != Banking::None {
+        let mut main_extra = extra.clone();
+        for round in 0.. {
+            let into: Vec<u16> = prog.static_targets.iter().copied().filter(|&a| tt.in_window(a)).collect();
+            bank_progs = (0..tt.banking.banks())
+                .map(|k| {
+                    let tk = tt.with_bank(k);
+                    let h = opts.bank_hints.get(&k).cloned().unwrap_or_default();
+                    let vecs = [0xBFFAu16, 0xBFFE].map(|v| u16::from_le_bytes([tk.read(v), tk.read(v + 1)]));
+                    let mut e: BTreeSet<u16> =
+                        into.iter().chain(vecs.iter()).copied().filter(|&a| Program::looks_like_code(&tk, a)).collect();
+                    e.extend(h.entries.iter().copied());
+                    Program::discover(tk, &e, &h.executed, &h.io_sites)
+                })
+                .collect();
+            let n0 = main_extra.len();
+            for p in &bank_progs {
+                main_extra.extend(p.static_targets.iter().copied().filter(|&a| !tt.in_window(a) && tt.is_code(a)));
+            }
+            if main_extra.len() == n0 || round == 8 {
+                break;
+            }
+            prog = Program::discover(tt.clone(), &main_extra, &opts.executed, &opts.io_sites);
+        }
+    }
+    // banki z kodem: numer kompletu tablic okna (bez kodu – wspólny pusty komplet)
+    let wcode = bank_progs.iter().filter(|p| !p.insns.is_empty()).count();
+    let mut wslot: Vec<usize> = Vec::new();
+    for p in &bank_progs {
+        let n = wslot.iter().filter(|&&s| s < wcode).count();
+        wslot.push(if p.insns.is_empty() { wcode } else { n });
+    }
     let t = &tt;
     // strony kodu w RAM: znaczniki ważności i oczekiwana zawartość
     let mut code_byte = vec![false; 0x10000];
@@ -266,31 +342,20 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
     let nguard = guard_pages.len();
     let nprog = t.program.len().div_ceil(0x4000);
 
-    // warianty wejść dla skoków warunkowych
-    let mut variants: BTreeMap<u16, BTreeSet<Variant>> = BTreeMap::new();
-    for i in prog.insns.values() {
-        // JMP zamykający pętlę czekania wchodzi wariantem bez kary, z przewijaniem czasu
-        if i.op.mnem == crate::opcodes::Mnem::Jmp {
-            if let Some(&(p, st)) = prog.idle.get(&i.addr) {
-                variants.entry(i.word()).or_default().insert(Variant { penalty: 0, idle: Some((p as u8, st)) });
-            }
-        }
-        if i.op.mnem.is_branch() {
-            let t = i.branch_target();
-            if prog.leaders.contains(&t) {
-                let pen = 1 + ((i.next() & 0xFF00) != (t & 0xFF00)) as u8;
-                let idle = prog.idle.get(&i.addr).map(|&(p, st)| (p as u8, st));
-                variants.entry(t).or_default().insert(Variant { penalty: pen, idle });
-            }
-        }
-    }
-
-    let mut gen = Gen::new(&prog, &variants);
+    // warianty wejść dla skoków warunkowych; kod każdej przestrzeni (program główny,
+    // banki kartridża)
     let mut blocks: Vec<BlockCode> = Vec::new();
-    for &l in &prog.leaders {
-        blocks.push(gen.block(l));
+    let mut bspace: Vec<usize> = Vec::new();
+    let mut gstats = GenStats::default();
+    for (sp, p) in std::iter::once(&prog).chain(bank_progs.iter()).enumerate() {
+        let variants = entry_variants(p);
+        let mut gen = Gen::new(p, &variants);
+        for &l in &p.leaders {
+            blocks.push(gen.block(l));
+            bspace.push(sp);
+        }
+        gstats.add(&gen.stats);
     }
-    let gstats = gen.stats;
     if let Ok(path) = std::env::var("MASZYNA_NES_DUMP") {
         let mut d = String::new();
         for b in &blocks {
@@ -300,10 +365,10 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
         }
         let _ = std::fs::write(path, d);
     }
-    let block_idx: HashMap<u16, usize> = blocks.iter().enumerate().map(|(i, b)| (b.addr, i)).collect();
+    let block_idx: HashMap<(usize, u16), usize> = blocks.iter().enumerate().map(|(i, b)| ((bspace[i], b.addr), i)).collect();
 
     // biblioteka: rozmiar (asemblacja próbna)
-    let rt_probe = runtime_source(t, rom, &prog, Pages::new(b0, 1, atari, nguard, nprog), &[0; 64]);
+    let rt_probe = runtime_source(t, rom, &prog, Pages::with_window(b0, 1, atari, nguard, nprog, t.banking, wcode), &[0; 64], &wslot);
     let rt = maszyna_asm::assemble(&rt_probe).map_err(asm_err)?;
     let rt_end = rt.symbol("RT_END").ok_or("brak RT_END")?;
     let lib_limit = if atari { 0xF400u32 } else { TRAMP as u32 - 0x40 };
@@ -352,6 +417,7 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
                 let p = &blocks[bi - 1];
                 let n = p.lines.len();
                 if p.fall_jmp
+                    && bspace[bi - 1] == bspace[bi]
                     && p.falls_to == Some(blocks[bi].addr)
                     && p.lines.last().is_some_and(|l| l.xfer.is_some())
                     && !far.contains(&(bi - 1, n - 1))
@@ -401,7 +467,7 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
             let src = new_place[bi].0;
             for (li, l) in b.lines.iter().enumerate() {
                 if let Some(x) = &l.xfer {
-                    let dst = new_place[block_idx[&x.block]].0;
+                    let dst = new_place[block_idx[&(bspace[bi], x.block)]].0;
                     if dst.bank().is_some() && dst != src && far.insert((bi, li)) {
                         changed = true;
                     }
@@ -421,8 +487,8 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
         }
     }
     let nbanks = placement.iter().filter_map(|p| p.0.bank()).max().map_or(0, |k| k + 1);
-    let pages = Pages::new(b0, nbanks, atari, nguard, nprog);
-    if pages.total > if atari { 64 } else { 32 } {
+    let pages = Pages::with_window(b0, nbanks, atari, nguard, nprog, t.banking, wcode);
+    if !atari && pages.total > 32 {
         return Err(format!("za dużo banków kodu ({nbanks})"));
     }
 
@@ -449,7 +515,7 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
             match (&l.xfer, is_far) {
                 (Some(x), true) => {
                     far_jumps += 1;
-                    let page = b0 as usize + placement[block_idx[&x.block]].0.bank().unwrap();
+                    let page = b0 as usize + placement[block_idx[&(bspace[bi], x.block)]].0.bank().unwrap();
                     if let Some(c) = x.cond {
                         uniq += 1;
                         let skip = format!("F{uniq}");
@@ -478,7 +544,7 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
         let set = placement[bi].0.bank().map_or(0, |k| k + 1);
         revn[set] += b.revs.len() as u16;
     }
-    let mut main_src = runtime_source(t, rom, &prog, pages, &revn);
+    let mut main_src = runtime_source(t, rom, &prog, pages, &revn, &wslot);
     main_src.push('\n');
     for bi in 0..blocks.len() {
         if let (Region::Fixed(_), a) = placement[bi] {
@@ -555,18 +621,31 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
     let tbase = if atari { 0 } else { 0x8000 };
     let mut dtab = vec![0u8; pages.ndtab as usize * 0x4000];
     let mut dbnk = vec![0u8; pages.ndbnk as usize * 0x4000];
+    let wn = pages.wndt as usize;
+    let wt = if t.banking != Banking::None { wcode + 1 } else { 0 };
+    let mut wdt = vec![0u8; wt * wn * 0x4000];
+    let mut wdb = vec![0u8; wt * 0x4000];
     let mut entries = BTreeMap::new();
     let mut entry_banks = BTreeMap::new();
     for (bi, b) in blocks.iter().enumerate() {
         let l = b.addr;
         let (reg, _) = placement[bi];
-        let a = sym(&codegen::entry_label(l), reg).unwrap();
-        let i = (l as usize - tbase) * 2;
-        dtab[i..i + 2].copy_from_slice(&a.to_be_bytes());
+        let sp = bspace[bi];
+        let a = sym(&codegen::entry_label(l, &codegen::space_suffix(sp.checked_sub(1))), reg).unwrap();
         let page = reg.bank().map_or(0, |k| b0 + k as u8);
-        dbnk[l as usize - tbase] = page;
-        entries.insert(l, a);
-        entry_banks.insert(l, page);
+        if sp == 0 {
+            let i = (l as usize - tbase) * 2;
+            dtab[i..i + 2].copy_from_slice(&a.to_be_bytes());
+            dbnk[l as usize - tbase] = page;
+            entries.insert(l, a);
+            entry_banks.insert(l, page);
+        } else {
+            let o = l as usize - 0x8000;
+            let slot = wslot[sp - 1];
+            let i = slot * wn * 0x4000 + 2 * o;
+            wdt[i..i + 2].copy_from_slice(&a.to_be_bytes());
+            wdb[slot * 0x4000 + o] = page;
+        }
     }
     // tablice odwrotne (adres za oknem czasu -> adres NES, zaległe cykle), osobno dla
     // części stałej i każdego banku
@@ -650,6 +729,21 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
     for (k, c) in dbnk.chunks(0x4000).enumerate() {
         pages_out.push((pages.dbnk + k as u8, c.to_vec()));
     }
+    // kartridż z bankami: tablice skoków okna, obrazy okna dla banków 1.., RAM pod kartridżem
+    if t.banking != Banking::None {
+        for (k, c) in wdt.chunks(0x4000).enumerate() {
+            pages_out.push((pages.wdt + k as u8, c.to_vec()));
+        }
+        for (k, c) in wdb.chunks(0x4000).enumerate() {
+            pages_out.push((pages.wdb + k as u8, c.to_vec()));
+        }
+        for k in 1..t.banking.banks() {
+            pages_out.push((pages.combo + k as u8 - 1, t.banking.view(&t.cart_data, k)));
+        }
+        if t.banking.can_disable() {
+            pages_out.push((pages.cram, vec![0; 0x4000]));
+        }
+    }
     // kod w RAM: oczekiwane strony (slot k: strona gexp + k/64, od (k%64)*256),
     // mapy bajtów kodu (od 32*k) i liczniki niezgodności (od $1000+2k; RAM na
     // starcie jest wyzerowany)
@@ -689,24 +783,25 @@ pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Resul
     }
     let start = if atari { Start::Atari { bank0: b0, tramp: main.symbol("TRAMP").ok_or("brak TRAMP")? } } else { Start::Nes };
     let need = pages.total;
-    if atari && need > 64 {
-        return Err(format!("program nie mieści się w pamięci Maszyny ({need} stron po 16 KB)"));
+    if atari && pages.need > 255 {
+        return Err(format!("program nie mieści się w pamięci Maszyny (4 MB; potrzeba {} stron po 16 KB)", pages.need));
     }
     let disk = build_disk(&pages_out, need, start)?;
+    let ram_kb = (need as usize * 16).max(if atari { 1024 } else { 512 });
 
     let stats = Stats {
         gen: gstats,
         code_bytes,
         runtime_bytes: (rt_end - t.rt_base) as usize,
         windows,
-        leaders: prog.leaders.len(),
+        leaders: blocks.len(),
         idle_loops: prog.idle.len(),
         banks: nbanks,
         far_jumps,
         pages: pages_out.len(),
     };
     let symbols = main.symbols.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    Ok(Output { disk, source: sources.join("\n"), stats, entries, entry_banks, symbols })
+    Ok(Output { disk, source: sources.join("\n"), stats, entries, entry_banks, symbols, ram_kb })
 }
 
 fn asm_err(e: Vec<maszyna_asm::AsmError>) -> String {
@@ -718,7 +813,7 @@ fn asm_err(e: Vec<maszyna_asm::AsmError>) -> String {
 }
 
 /// Źródło biblioteki z parametrami, interpreterem i tablicami odwzorowań.
-fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, revn: &[u16]) -> String {
+fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, revn: &[u16], wslot: &[usize]) -> String {
     let atari = t.is_atari();
     // Atari: zmienne i stos w pamięci karty $FC00-$FDFF (wspólnej dla banków)
     let stack = if atari { 0xFE00 } else { 0x0A00 };
@@ -727,6 +822,9 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
         .replace("{IO}", io)
         .replace("{LOOKUP}", if atari { "" } else { LOOKUP_NES })
         .replace("{MWGUARD}", if atari { "        LDX #CODEPG\n        LDB R_EA\n        ABX\n        LDB ,X\n        LBNE MWR_G\n" } else { "" })
+        .replace("{WLOOKUP}", &window_lookup(t))
+        .replace("{WIOWR}", &window_iowr(t))
+        .replace("{WROUT}", &window_routines(t, pages, wslot))
         .replace("{RB}", &format!("${:04X}", t.rb))
         .replace("{STACK}", &format!("${stack:04X}"))
         .replace("{DTABPG}", &pages.dtab.to_string())
@@ -785,6 +883,147 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
     s
 }
 
+/// Warianty wejść bloków: skok warunkowy wykonany (+1 lub +2 cykle), pętle czekania.
+fn entry_variants(prog: &Program) -> BTreeMap<u16, BTreeSet<Variant>> {
+    let mut variants: BTreeMap<u16, BTreeSet<Variant>> = BTreeMap::new();
+    for i in prog.insns.values() {
+        // JMP zamykający pętlę czekania wchodzi wariantem bez kary, z przewijaniem czasu
+        if i.op.mnem == crate::opcodes::Mnem::Jmp {
+            if let Some(&(p, st)) = prog.idle.get(&i.addr) {
+                variants.entry(i.word()).or_default().insert(Variant { penalty: 0, idle: Some((p as u8, st)) });
+            }
+        }
+        if i.op.mnem.is_branch() {
+            let t = i.branch_target();
+            if prog.leaders.contains(&t) {
+                let pen = 1 + ((i.next() & 0xFF00) != (t & 0xFF00)) as u8;
+                let idle = prog.idle.get(&i.addr).map(|&(p, st)| (p as u8, st));
+                variants.entry(t).or_default().insert(Variant { penalty: pen, idle });
+            }
+        }
+    }
+    variants
+}
+
+/// LOOKUP: adres w oknie kartridża z bankami – tablice bieżącego banku.
+fn window_lookup(t: &Target) -> String {
+    if t.banking == Banking::None {
+        return String::new();
+    }
+    let hi = (t.banking.window().1 >> 8) as u8;
+    format!("        CMPA #$80
+        BLO LKW0
+        CMPA #${hi:02X}
+        LBLO LKW
+LKW0
+")
+}
+
+/// IOWR: `$D5xx` przełącza bank, zapis pod `$8000-$BFFF` (ROM kartridża) trafia
+/// do RAM, gdy kartridż jest wyłączony.
+fn window_iowr(t: &Target) -> String {
+    if t.banking == Banking::None {
+        return String::new();
+    }
+    "        CMPA #$D5
+        LBEQ IOWR_C
+        CMPA #$C0
+        LBLO IOWR_R
+".into()
+}
+
+/// Procedury i tablice kartridża z bankami: RT_CCTL (B = wartość zapisana pod
+/// `$D5xx`) włącza w oknie 2 obraz banku (i stronę DMA karty), LOOKUP w oknie.
+fn window_routines(t: &Target, pages: Pages, wslot: &[usize]) -> String {
+    let w = t.banking;
+    if w == Banking::None {
+        return String::new();
+    }
+    let nb = w.banks();
+    let mut s = String::new();
+    let _ = writeln!(s, "IOWR_C  LDB 1,S
+        JSR RT_CCTL
+        PULS D,X,PC");
+    let _ = writeln!(s, "IOWR_R  TST R_CBANK
+        BPL IOWR_RX
+        LDB 1,S
+        STB ,X
+IOWR_RX PULS D,X,PC");
+    s.push_str("RT_CCTL PSHS D,X
+");
+    if w.can_disable() {
+        s.push_str("        TSTB
+        BMI CCT_OFF
+");
+    }
+    let _ = writeln!(s, "        ANDB #${:02X}
+        STB R_CBANK
+        LDX #CBPG
+        ABX
+        LDA ,X", nb - 1);
+    s.push_str("CCT_S   STA R_W2
+        STA MMU2
+        STA $FF92
+        PULS D,X,PC
+");
+    if w.can_disable() {
+        let _ = writeln!(s, "CCT_OFF LDA #$FF
+        STA R_CBANK
+        LDA #{}
+        BRA CCT_S", pages.cram);
+    }
+    s.push_str(
+        "LKW     LDB R_CBANK
+        LBMI LK_NONE
+        LDX #WDT
+        ABX
+        LDA R_LKO
+        ANDA #$7F
+                 LSRA
+        LSRA
+        LSRA
+        LSRA
+        LSRA
+        ADDA ,X
+        STA MMU2
+                 LDD R_LKO
+        ASLB
+        ROLA
+        ANDA #$3F
+        ORA #$80
+        TFR D,X
+        LDX ,X
+                 LBEQ LK_FIX
+        PSHS X
+        LDX #WDB
+        LDB R_CBANK
+        ABX
+        LDA ,X
+        STA MMU2
+                 LDD R_LKO
+        ANDA #$3F
+        ORA #$80
+        TFR D,X
+        LDB ,X
+        STB MMU3
+        PULS X
+        JMP LK_FIX
+",
+    );
+    let table = |s: &mut String, name: &str, f: &dyn Fn(usize) -> usize| {
+        s.push_str(name);
+        s.push('\n');
+        let v: Vec<String> = (0..nb).map(|k| format!("${:02X}", f(k))).collect();
+        for c in v.chunks(16) {
+            let _ = writeln!(s, "        FCB {}", c.join(","));
+        }
+    };
+    table(&mut s, "WDT", &|k| pages.wdt as usize + wslot[k] * pages.wndt as usize);
+    table(&mut s, "WDB", &|k| pages.wdb as usize + wslot[k]);
+    table(&mut s, "CBPG", &|k| if k == 0 { P_W2 as usize } else { pages.combo as usize + k - 1 });
+    s
+}
+
 const IO_NES: &str = include_str!("io_nes.asm");
 const IO_ATARI: &str = include_str!("io_atari.asm");
 const LOOKUP_NES: &str = include_str!("lookup_nes.asm");
@@ -810,7 +1049,7 @@ fn atari_setup(xpg0: u8, xpgn: usize, xlast: usize) -> String {
     format!(
         "AGTIA   EQU ${ATARI_GTIA:04X}\nAPOKEY  EQU ${ATARI_POKEY:04X}\nAANTIC  EQU ${ATARI_ANTIC:04X}\nAPIA    EQU ${ATARI_PIA:04X}\nAXPORT  EQU ${ATARI_XPORT:04X}\nOSPG    EQU {P_OS}\n\
          XPG0    EQU {xpg0}\nXPGN    EQU {xpgn}\nXLAST   EQU {xlast}\n\
-         CARDSET LDA #$A5\n        STA $FF8D\n        LDB #XPG0\n\
+         CARDSET CLR R_CBANK\n        LDA #$A5\n        STA $FF8D\n        LDB #XPG0\n\
          XLD1    CMPB #XPG0+XPGN\n        BEQ XLD9\n        STB $FF0A\n        LDX #$8000\n        LDY #$4000\n\
          \x20       CMPB #XPG0+XPGN-1\n        BNE XLD2\n        LDY #XLAST\n\
          XLD2    LDA ,X+\n        STA $FF8F\n        LEAY -1,Y\n        BNE XLD2\n        INCB\n        BRA XLD1\n\
@@ -867,7 +1106,9 @@ fn build_disk(pages: &[(u8, Vec<u8>)], need: u8, start: Start) -> Result<Vec<u8>
         }
         s.push_str(
             "LDERR   LDX #ERRM\n        JSR $F009\n        RTS\nERRM    FCC \"BLAD ODCZYTU DYSKU\"\n        FCB 13,10,0\n\
-             RAMM    FCC \"ZA MALO PAMIECI (maszyna run --ram 1024)\"\n        FCB 13,10,0\nLBA     FDB 0\n",
+             RAMM    FCC \"ZA MALO PAMIECI (maszyna run --ram {RAMKB})\"\n        FCB 13,10,0\nLBA     FDB 0\n"
+                .replace("{RAMKB}", &(need as usize * 16).max(1024).to_string())
+                .as_str(),
         );
         let _ = writeln!(s, "FIRST   EQU {first_lba}");
         s.push_str("PGTAB\n");

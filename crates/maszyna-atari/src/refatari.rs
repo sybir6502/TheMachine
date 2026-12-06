@@ -20,7 +20,16 @@ pub struct AtariBus {
     pub dynamic: std::collections::BTreeSet<u16>,
     /// Rozkazy, które sięgały do rejestrów układów (przy śledzeniu).
     pub io_pcs: std::collections::BTreeSet<u16>,
+    /// To samo dla kodu w oknie kartridża z bankami (według banku).
+    pub bank_trace: std::collections::BTreeMap<usize, maszyna_nes::translate::BankHints>,
     cur_pc: u16,
+}
+
+impl AtariBus {
+    /// Bank kartridża, z którego pochodzi kod pod `pc` (w oknie przełączanym).
+    fn bank_of(&self, pc: u16) -> Option<usize> {
+        self.cart.as_ref().and_then(|c| c.bank_at(pc))
+    }
 }
 
 /// Pamięć Atari widziana przez procesor i DMA (bez rejestrów układów).
@@ -46,7 +55,10 @@ impl CpuBus for AtariBus {
     fn read(&mut self, addr: u16) -> u8 {
         if AtariCard::is_io(addr) {
             if self.executed.is_some() {
-                self.io_pcs.insert(self.cur_pc);
+                match self.bank_of(self.cur_pc) {
+                    Some(k) => self.bank_trace.entry(k).or_default().io_sites.insert(self.cur_pc),
+                    None => self.io_pcs.insert(self.cur_pc),
+                };
             }
             self.card.cpu_read(addr)
         } else {
@@ -57,16 +69,25 @@ impl CpuBus for AtariBus {
     fn write(&mut self, addr: u16, val: u8) {
         if AtariCard::is_io(addr) {
             if self.executed.is_some() {
-                self.io_pcs.insert(self.cur_pc);
+                match self.bank_of(self.cur_pc) {
+                    Some(k) => self.bank_trace.entry(k).or_default().io_sites.insert(self.cur_pc),
+                    None => self.io_pcs.insert(self.cur_pc),
+                };
             }
             self.card.cpu_write(addr, val);
+        } else if addr >> 8 == 0xD5 {
+            // sterowanie kartridżem (przełączanie banków)
+            if let Some(c) = self.cart.as_mut() {
+                c.control(val);
+            }
         } else if addr < 0xC000 && self.cart.as_ref().and_then(|c| c.get(addr)).is_none() {
             self.ram[addr as usize] = val;
         }
     }
 
     fn is_io(&self, addr: u16) -> bool {
-        AtariCard::is_io(addr)
+        // sterowanie kartridżem: zapis w dokładnym cyklu (jak do układów)
+        AtariCard::is_io(addr) || (addr >> 8 == 0xD5 && self.cart.as_ref().is_some_and(|c| c.banking != crate::cart::Banking::None))
     }
 
     fn advance(&mut self, n: u32) {
@@ -85,6 +106,12 @@ impl CpuBus for AtariBus {
 
     fn on_exec(&mut self, pc: u16) {
         self.cur_pc = pc;
+        if self.executed.is_some() {
+            if let Some(k) = self.bank_of(pc) {
+                self.bank_trace.entry(k).or_default().executed.insert(pc);
+                return;
+            }
+        }
         if let Some(e) = self.executed.as_mut() {
             e[pc as usize] = true;
         }
@@ -92,7 +119,10 @@ impl CpuBus for AtariBus {
 
     fn on_dynamic(&mut self, _from: u16, to: u16) {
         if self.executed.is_some() {
-            self.dynamic.insert(to);
+            match self.bank_of(to) {
+                Some(k) => self.bank_trace.entry(k).or_default().entries.insert(to),
+                None => self.dynamic.insert(to),
+            };
         }
     }
 
@@ -146,8 +176,8 @@ impl Software {
             opts.entries.extend(crate::xex::entries(&segs));
             opts.ram_code = segs.into_iter().map(|s| (s.start, s.data)).collect();
         }
-        let (data, base) = self.cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
-        maszyna_nes::translate::translate_atari(data, base, self.os, &self.program, &opts)
+        let (data, base, banking) = self.cart.as_ref().map_or((&[][..], 0xA000, crate::cart::Banking::None), |c| (&c.data[..], c.base, c.banking));
+        maszyna_nes::translate::translate_atari(data, base, banking, self.os, &self.program, &opts)
     }
 }
 
@@ -171,7 +201,7 @@ impl RefAtari {
         let mut card = Box::new(AtariCard::new());
         card.pokey.set_sample_rate(rate);
         card.power_on();
-        let bus = AtariBus { ram: vec![0; 0x10000], cart, os, card, snaps: None, executed: None, dynamic: Default::default(), io_pcs: Default::default(), cur_pc: 0 };
+        let bus = AtariBus { ram: vec![0; 0x10000], cart, os, card, snaps: None, executed: None, dynamic: Default::default(), io_pcs: Default::default(), bank_trace: Default::default(), cur_pc: 0 };
         let mut cpu = Cpu::new();
         cpu.decimal = true;
         let mut a = RefAtari { cpu, bus };
@@ -225,12 +255,14 @@ pub fn trace_hints(sw: &Software, frames: usize, input: &crate::compare::Input) 
             }
         }
     }
-    let rom = |a: u16| a >= 0xD800 || loaded[a as usize] || at.bus.cart.as_ref().is_some_and(|c| c.get(a).is_some());
+    // kartridż: poza oknem przełączanym (kod w oknie – wskazówki według banku)
+    let rom = |a: u16| a >= 0xD800 || loaded[a as usize] || at.bus.cart.as_ref().is_some_and(|c| a >= c.base && a < 0xC000 && !c.in_window(a));
     let executed = at.bus.executed.as_ref().unwrap();
     maszyna_nes::translate::Options {
         entries: at.bus.dynamic.iter().copied().filter(|&a| rom(a)).collect(),
         executed: (0..=0xFFFFu32).map(|a| a as u16).filter(|&a| executed[a as usize] && rom(a)).collect(),
         io_sites: at.bus.io_pcs.iter().copied().filter(|&a| rom(a)).collect(),
         ram_code: Vec::new(),
+        bank_hints: at.bus.bank_trace.clone(),
     }
 }

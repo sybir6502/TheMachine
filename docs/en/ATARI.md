@@ -15,7 +15,7 @@ The work goes in stages:
 | 1 | Atari card, reference emulator, own operating system, test cartridge | **done** |
 | 2 | 6502 → 6809 translator generalised from the NES one, `atari2m translate` / `compare` / `side` | **done** |
 | 3 | real 8 and 16 KB cartridges: AltirraOS and Altirra BASIC, keyboard, 16 KB cartridge | **done** |
-| 4 | `.xex` files and bank-switched cartridges | planned |
+| 4 | `.xex` files (code in RAM) and bank-switched cartridges (XEGS, MegaCart) | **done** |
 
 ![The test cartridge in atari2m](../img/atari_demo.png)
 
@@ -42,6 +42,15 @@ Altirra BASIC is built in, so `basic` can be given instead of a file:
 ./target/release/atari2m play basic
 ./target/release/atari2m compare basic --trace 2000 --frames 2000 --input '200:"10 FOR I=1 TO 10\nRUN\n"'
 ./target/release/atari2m side basic --trace 3000
+```
+
+A `.xex` program (DOS format) and a bank-switched cartridge (`.car`) run the same way:
+
+```bash
+./target/release/atari2m asm sw/atari/xexdemo.asm -o xexdemo.xex
+./target/release/atari2m play xexdemo.xex
+./target/release/atari2m compare xexdemo.xex --frames 300 --input 100:14,150:08,170:00
+./target/release/atari2m compare game.car --trace 2000 --frames 2000
 ```
 
 `--os` selects the operating system: `altirra` (the default, AltirraOS 3.11), `maszyna`
@@ -140,13 +149,16 @@ The same chip code runs in the reference emulator and on the Machine's bus.
 | `$FF89` | the 6502 I flag (IRQ masked) |
 | `$FF8A-$FF8B` | entry address of precise mode |
 | `$FF8C` | write ≠ 0: one extra cycle (page crossing) |
+| `$FF8D` | write `$A5`: empty the program port |
 | `$FF8E` | write `$A5`: power on the chips |
+| `$FF8F` | write: append a byte to the program port (up to 64 KB) |
 | `$FF90-$FF93` | Machine RAM pages holding Atari memory `$0000`, `$4000`, `$8000`, `$C000` (for display DMA) |
 | `$FF98-$FF9B`, `$FF9C-$FF9F` | cycle counter and frame counter (read) |
 | `$FFA0-$FFBF` | GTIA (`$D000-$D01F`) |
 | `$FFC0-$FFCF` | POKEY (`$D200-$D20F`) |
 | `$FFD0-$FFDF` | ANTIC (`$D400-$D40F`) |
 | `$FFE0-$FFE3` | PIA (`$D300-$D303`) |
+| `$FFE4-$FFE5` | program port (`$D100-$D101`): `$D100` gives the next byte of the file, `$D101` = 1 while bytes remain |
 
 To predict interrupts, the card does a dry run on a copy of ANTIC. It counts the CPU
 cycles left until the next NMI edge (DLI, VBI), POKEY timer IRQ or key IRQ, taking DMA
@@ -266,13 +278,85 @@ Drawing in BASIC (GRAPHICS 7, `PLOT`/`DRAWTO`) briefly needs up to about 25 MHz,
 With `maszyna run` without `--mhz`, the Machine gets as many 6809 cycles as it needs,
 and time follows the card's clock (59.9 frames per second).
 
+## `.xex` files
+
+A DOS executable: segments of `start, end, data` (a `$FFFF` header before the first),
+`INITAD` (`$02E2`) called after the segment that set it, `RUNAD` (`$02E0`) at the end.
+There is no disk drive or DOS here, so the file sits in the Atari card's **program
+port**: `$D100` gives the next byte, `$D101` = 1 while bytes remain (on the Machine the
+library writes the file into the card through `$FF8D`/`$FF8F` before starting). A small
+6502 loader added to AltirraOS in free ROM space (`$F315`, 217 bytes of `$FF`) loads it,
+called in place of the disk boot. It copies the segments, calls `INITAD` after each one,
+and at the end sets `DOSVEC` to `RUNAD` (by default the start of the first segment), so
+after start-up the system jumps to the program as if DOS had loaded it. `.xex` files work
+only with AltirraOS 3.11 (the default system); segments must lie in RAM (up to `$BFFF`).
+
+`atari2m asm FILE.asm -o FILE.xex` builds the file from the segments in `.org` order
+(also without `-o` when the program has bytes below `$8000`). Example:
+`sw/atari/xexdemo.asm` (an INIT segment, output through CIO, a BCD counter through
+`(SAVMSC),Y`, self-modifying code, joystick and sound).
+
+**Code in RAM.** The translator gets the bytes loaded from the file (the final image
+after all segments) and translates code in RAM like code in ROM. But RAM can change:
+
+* an instruction changed by a store to a fixed address (`INC insn+1`, `STA insn+2`) runs
+  in the interpreter, and the next instruction starts a block, so self-modifying code
+  works without run-time checks;
+* each 6502 page with translated code in RAM (at most 128) has a **validity flag** in
+  the card's memory. Entering a block checks the flags of its pages (`TST`/`BNE`,
+  keeping the 6502 flags); if a page no longer matches the translation, the interpreter
+  runs the block. Stores to such a page through a pointer or with an index go through
+  the library (`MAPWR`), which compares the byte with the expected one and keeps a count
+  of mismatching code bytes for the page. The page goes back to translated code when the
+  code matches again (for example a routine copied to the same place later). A page is
+  valid at start-up if its code bytes are zero (RAM after power-on);
+* the dynamic jump table (`LOOKUP`) covers all 64 KB and sends mismatching pages to the
+  interpreter.
+
+## Bank-switched cartridges
+
+| `.car` type | cartridge | switched window | notes |
+|---|---|---|---|
+| 1, 2 | 8 / 16 KB | – | |
+| 12-14, 23-25 | XEGS 32 KB - 1 MB | 8 KB `$8000-$9FFF` | last bank fixed at `$A000-$BFFF` |
+| 33-38 | switchable XEGS 32 KB - 1 MB | as XEGS | bit 7 disables the cartridge (RAM) |
+| 26-32 | MegaCart 16 KB - 1 MB | 16 KB `$8000-$BFFF` | bit 7 disables the cartridge |
+
+A store to any address `$D500-$D5FF` selects the bank (number = value & (banks-1));
+bank 0 is selected at power-on. The reference switches on the last cycle of the store
+instruction (as for chip accesses).
+
+**On the Machine** window 2 shows the 16 KB `$8000-$BFFF` of the current bank: for XEGS
+an image of "bank k + last bank", for MegaCart the bank itself (bank 0 is the normal
+cartridge page, every other bank has its own page). A disabled cartridge is a RAM page.
+The `RT_CCTL` routine changes the page in window 2 and the card's DMA page (`$FF92`), so
+ANTIC reads characters and data from the right bank.
+
+**Translation.** Code outside the window (the system, the last XEGS bank) is the main
+program, and each bank has its own program: a separate analysis of the image "window =
+this bank" and labels with a bank suffix (`L8000K2`). A bank's entries are jumps from the
+main program into the window, the cartridge vectors and hints from a reference run
+(`--trace` collects them per bank); jumps from a bank out of the window are entries of
+the main program (repeated until nothing changes). A jump between programs goes through
+`RT_GOTO` (the current bank's jump table, or the interpreter if there is no block).
+`LOOKUP` for an address in the window uses the current bank's jump tables; banks without
+code (data only) share one set of empty tables. Stores to `$D5xx` (and stores to RAM
+under a cartridge that can be disabled) run in the interpreter: it switches the bank on
+the exact cycle and then looks for the next block in the new bank, so switching from code
+inside the window (continuing in another bank) also works. `JMP (ptr)` with the pointer in
+the window is always a dynamic jump.
+
+Memory: large cartridges need more than 1 MB of Machine RAM (up to 4 MB);
+`atari2m translate` prints the right `--ram`, and the disk's loader checks that there is
+enough memory.
+
 ## Cartridge files
 
 The tool takes `.rom` files (a raw 8 KB image at `$A000` or 16 KB at `$8000`) and `.car`
-files ("CART" header, type 1 or 2). A 16 KB cartridge occupies `$8000-$BFFF`; ANTIC
-reads its data (such as a display list and text) straight from the cartridge, also after
-translation. Other `.car` types (bank-switched) give a clear error
-and come in stage 4.
+files ("CART" header, the types in the table above). A 16 KB cartridge occupies
+`$8000-$BFFF`; ANTIC reads its data (such as a display list and text) straight from the
+cartridge, also after translation. A bank-switched cartridge must be a `.car` file (a raw
+image larger than 16 KB does not say what type it is).
 
 ## Tests
 
@@ -282,6 +366,14 @@ and come in stage 4.
   (120 frames), the test cartridge (300 frames), a 16 KB cartridge with its display list
   in the lower half, AltirraOS without a cartridge (90 frames), and Altirra BASIC with a
   program typed in by a script (420 frames, `1 4 9` on the screen);
+* `.xex`: `xexdemo` (200 frames with the joystick) and changing code in RAM (an INIT
+  segment overwritten by the program, code changed through a pointer, so the page loses
+  and regains its match, a routine copied at run time);
+* bank-switched cartridges: XEGS 32 KB and switchable XEGS (code in three banks,
+  characters read from the window changed in the middle of a frame, a bank switch from
+  code inside the window), XEGS 512 KB (64 banks, more than 1 MB of Machine RAM),
+  MegaCart 64 KB (the same main code in every bank, a routine in RAM disables the
+  cartridge and writes RAM under it), without hints and with `--trace`;
 * decimal mode after translation: `ADC`/`SBC` with D known and unknown, all carries,
   flags through `PHP`;
 * random 6502 programs in a cartridge (all stable instructions and addressing modes,
@@ -296,15 +388,23 @@ and come in stage 4.
 * the 6502 assembler;
 * the system without a cartridge (the message on screen);
 * 6502 decimal mode;
-* `.car` files;
+* `.car` files (including XEGS banks and disabling) and `.xex` files (segments, the
+  loader fits in AltirraOS);
 * the test cartridge: player movement, the BCD score on screen, DLI bars, sound on fire,
   and collision with the wall.
 
 ## Limitations
 
 * NTSC only.
-* Translation: 8 and 16 KB cartridges without bank switching (bank switching and
-  `.xex` files come in stage 4).
+* `.xex` files only with AltirraOS 3.11; segments only in RAM `$0000-$BFFF` (no loading
+  under the OS or into 130XE extended memory), files up to 64 KB. Programs that read more
+  data through SIO themselves (multi-part ones) will not load it.
+* Code in RAM that is not in the `.xex` file (for example unpacked or loaded later) runs
+  in the interpreter; at most 128 6502 pages of translated code in RAM.
+* Bank-switched cartridges: XEGS, switchable XEGS and MegaCart only (no other schemes
+  such as OSS, SpartaDOS X, Williams, AtariMax). 1 MB XEGS and 1 MB MegaCart fit in the
+  Machine's 4 MB only if code lies in some of the banks. Code in RAM under a disabled
+  cartridge and stores there run in the interpreter.
 * Large programs (BASIC) need a fast Machine: 5–9 MHz on average, more at times.
   `--trace N` (hints from a reference run) reduces how much runs in the interpreter.
 * The undocumented `RRA`/`ISC` in decimal mode compute in binary (so does the reference).

@@ -45,15 +45,22 @@ pub struct Variant {
     pub idle: Option<(u8, bool)>,
 }
 
-pub fn variant_label(addr: u16, v: &Variant) -> String {
+pub fn variant_label(addr: u16, sfx: &str, v: &Variant) -> String {
     match v.idle {
-        None => format!("L{addr:04X}_{}", v.penalty),
-        Some((p, st)) => format!("L{addr:04X}_{}I{}{}", v.penalty, p, if st { "S" } else { "R" }),
+        None => format!("L{addr:04X}{sfx}_{}", v.penalty),
+        Some((p, st)) => format!("L{addr:04X}{sfx}_{}I{}{}", v.penalty, p, if st { "S" } else { "R" }),
     }
 }
 
-pub fn entry_label(addr: u16) -> String {
-    format!("L{addr:04X}")
+/// Etykieta wejścia bloku; `sfx` – przyrostek przestrzeni kodu (bank kartridża:
+/// `K<numer>`, kod poza bankami: pusty).
+pub fn entry_label(addr: u16, sfx: &str) -> String {
+    format!("L{addr:04X}{sfx}")
+}
+
+/// Przyrostek etykiet kodu banku `bank` kartridża.
+pub fn space_suffix(bank: Option<usize>) -> String {
+    bank.map_or(String::new(), |k| format!("K{k}"))
 }
 
 /// Kod jednego bloku.
@@ -92,6 +99,8 @@ pub struct Gen<'a> {
     /// Znaczniki ważności stron kodu w RAM bieżącego bloku.
     guard_pages: Vec<u8>,
     pub stats: GenStats,
+    /// Przyrostek etykiet przestrzeni kodu (bank kartridża).
+    sfx: String,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -151,6 +160,17 @@ impl Opnd {
     }
 }
 
+impl GenStats {
+    pub fn add(&mut self, o: &GenStats) {
+        self.insns += o.insns;
+        self.blocks += o.blocks;
+        self.flag_saves += o.flag_saves;
+        self.flips += o.flips;
+        self.fallbacks += o.fallbacks;
+        self.io_segments += o.io_segments;
+    }
+}
+
 impl<'a> Gen<'a> {
     pub fn new(prog: &'a Program, variants: &'a BTreeMap<u16, BTreeSet<Variant>>) -> Self {
         Gen {
@@ -166,6 +186,7 @@ impl<'a> Gen<'a> {
             may_decimal: prog.target.decimal() && prog.insns.values().any(|i| i.op.mnem == crate::opcodes::Mnem::Sed),
             guard_pages: Vec::new(),
             stats: GenStats::default(),
+            sfx: space_suffix(prog.target.bank),
         }
     }
 
@@ -192,7 +213,7 @@ impl<'a> Gen<'a> {
 
     fn local(&mut self) -> String {
         self.uniq += 1;
-        format!("Z{}", self.uniq)
+        format!("Z{}{}", self.sfx, self.uniq)
     }
 
     fn loc(&self, a: u16) -> Loc {
@@ -431,7 +452,7 @@ impl<'a> Gen<'a> {
     /// Zakres indeksowany `[b, b+255]` do zapisu bez biblioteki (nie dotyka stron
     /// kodu w RAM, pilnowanych przez `MAPWR`).
     fn write_linear(&self, b: u16) -> Option<(u16, bool)> {
-        if self.prog.touches_guarded(b) {
+        if self.prog.touches_guarded(b) || self.prog.target.lib_store_range(b) {
             return None;
         }
         self.linear(b)
@@ -441,7 +462,7 @@ impl<'a> Gen<'a> {
         assert!(n <= 0x7F, "segment za długi: {n} cykli");
         self.i(format!("JSR >${:04X}", 0xFE00 + n), 3);
         self.revcount += 1;
-        let l = format!("W{}", self.revcount);
+        let l = format!("W{}{}", self.sfx, self.revcount);
         self.label(&l);
         self.revs.push(RevEntry { label: l, pc, pending });
     }
@@ -482,7 +503,7 @@ impl<'a> Gen<'a> {
         // segmenty: (indeks pierwszego rozkazu, cykle, zaległe cykle)
         let (segs, stop) = self.prog.segments(start);
 
-        let lab = entry_label(start);
+        let lab = entry_label(start, &self.sfx);
         self.label(&lab);
         let body = format!("{lab}B");
         let first_n = segs[0].1;
@@ -557,7 +578,7 @@ impl<'a> Gen<'a> {
     fn finish(&mut self, start: u16, falls_to: Option<u16>, body: &str) -> BlockCode {
         let mut fall_jmp = false;
         if let Some(t) = falls_to {
-            self.xfer(None, entry_label(t), t);
+            self.xfer(None, entry_label(t, &self.sfx), t);
             fall_jmp = true;
         }
         // warianty wejść (skok warunkowy wykonany: +1 lub +2 cykle; pętle czekania)
@@ -569,7 +590,7 @@ impl<'a> Gen<'a> {
             };
             let body_start = self.lines.iter().position(|l| l.text == body).unwrap();
             for v in vs.clone() {
-                let l = variant_label(start, &v);
+                let l = variant_label(start, &self.sfx, &v);
                 // odległość do początku ciała bloku
                 let dist: u32 = self.lines[body_start..].iter().map(|l| l.size as u32).sum();
                 self.label(&l);
@@ -605,9 +626,9 @@ impl<'a> Gen<'a> {
             return None;
         }
         if penalty == 0 {
-            Some(entry_label(t))
+            Some(entry_label(t, &self.sfx))
         } else {
-            Some(variant_label(t, &Variant { penalty, idle }))
+            Some(variant_label(t, &self.sfx, &Variant { penalty, idle }))
         }
     }
 
@@ -686,7 +707,7 @@ impl<'a> Gen<'a> {
                     self.want_c(false, live & FC != 0);
                     let t = i.word();
                     if let (Some(&(p, st)), true) = (self.prog.idle.get(&i.addr), self.prog.leaders.contains(&t)) {
-                        let l = variant_label(t, &Variant { penalty: 0, idle: Some((p as u8, st)) });
+                        let l = variant_label(t, &self.sfx, &Variant { penalty: 0, idle: Some((p as u8, st)) });
                         self.xfer(None, l, t);
                         return None;
                     }
@@ -695,7 +716,7 @@ impl<'a> Gen<'a> {
                     let p = i.word();
                     self.want_c(false, true);
                     let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
-                    if p >= 0x8000 && hi >= 0x8000 {
+                    if self.prog.target.is_fixed_rom(p) && self.prog.target.is_fixed_rom(hi) {
                         let t = u16::from_le_bytes([self.prog.read(p), self.prog.read(hi)]);
                         self.jump_to(t);
                     } else {
@@ -735,7 +756,11 @@ impl<'a> Gen<'a> {
 
     fn jump_to(&mut self, t: u16) {
         if self.prog.insns.contains_key(&t) && self.prog.leaders.contains(&t) {
-            self.xfer(None, entry_label(t), t);
+            self.xfer(None, entry_label(t, &self.sfx), t);
+        } else if self.prog.target.banking != crate::translate::target::Banking::None && !self.prog.target.is_code(t) && (self.prog.target.is_rom(t) || self.prog.target.ram_code[t as usize]) {
+            // kod w innej przestrzeni (bank kartridża albo kod poza bankami)
+            self.i("JSR RT_GOTO", 3);
+            self.i(format!("FDB ${t:04X}"), 2);
         } else {
             self.i("JSR RT_GOINT", 3);
             self.i(format!("FDB ${t:04X}"), 2);

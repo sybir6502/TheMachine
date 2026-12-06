@@ -176,7 +176,7 @@ impl Program {
                     } else {
                         let p = i.word();
                         let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
-                        if tg.is_rom(p) && tg.is_rom(hi) {
+                        if tg.is_fixed_rom(p) && tg.is_fixed_rom(hi) {
                             let t = u16::from_le_bytes([rd(p), rd(hi)]);
                             work.push(t);
                             targets.insert(t);
@@ -294,6 +294,9 @@ impl Program {
             guard_slots: BTreeMap::new(),
             guard_init: Vec::new(),
         };
+        // za zapisem przełączającym bank interpreter wraca do kodu tłumaczonego
+        let after: Vec<u16> = p.insns.values().filter(|i| p.lib_store(i)).map(|i| i.next()).filter(|a| p.insns.contains_key(a)).collect();
+        p.leaders.extend(after);
         p.find_idle_loops();
         let starts: Vec<u16> = p.leaders.iter().copied().collect();
         for l in starts {
@@ -387,7 +390,7 @@ impl Program {
         out
     }
 
-    fn looks_like_code(tg: &Target, t: u16) -> bool {
+    pub fn looks_like_code(tg: &Target, t: u16) -> bool {
         let rd = |a: u16| tg.read(a);
         if !tg.is_code(t) {
             return false;
@@ -560,7 +563,7 @@ impl Program {
                 } else {
                     let p = i.word();
                     let hi = (p & 0xFF00) | (p.wrapping_add(1) & 0x00FF);
-                    if self.target.is_rom(p) && self.target.is_rom(hi) {
+                    if self.target.is_fixed_rom(p) && self.target.is_fixed_rom(hi) {
                         Some(vec![u16::from_le_bytes([self.read(p), self.read(hi)])])
                     } else {
                         None
@@ -695,12 +698,19 @@ impl Program {
         }
         let dyn_rmw = i.op.mnem.is_rmw()
             && match i.op.mode {
-                Mode::Abx | Mode::Aby => !self.linear(i.word()),
+                Mode::Abx | Mode::Aby => !self.linear(i.word()) || self.target.lib_store_range(i.word()),
                 Mode::Izx | Mode::Izy => true,
                 _ => false,
             };
         let dyn_store = matches!(i.op.mnem, Mnem::Sax) && matches!(i.op.mode, Mode::Izx);
-        dyn_rmw || dyn_store
+        dyn_rmw || dyn_store || self.lib_store(i)
+    }
+
+    /// Zapis pod stały adres sterujący kartridżem z bankami (albo do RAM pod
+    /// kartridżem, który można wyłączyć): wykonuje go interpreter (biblioteka
+    /// przełącza bank), następny rozkaz jest początkiem bloku.
+    pub fn lib_store(&self, i: &Insn) -> bool {
+        i.op.mnem.writes_mem() && matches!(i.op.mode, Mode::Zp | Mode::Abs) && self.target.lib_store(i.static_addr().unwrap())
     }
 
     /// Rozkaz sięga do rejestru urządzenia pod stałym adresem?

@@ -33,6 +33,18 @@ fn check_sw(sw: &Software, frames: usize, input: &str, opts: Options) {
     let m = run_machine(&out.disk, &monitor(), frames, &input, 44100, 1 << 40);
     assert!(m.error.is_none(), "{:?}", m.error);
     let rep = compare(&r, &m);
+    if std::env::var("DIFFDBG").is_ok() {
+        eprintln!("interpretowane: {} rozkazów, bloki {}, banki kodu {}, strony {}", m.interpreted, out.stats.leaders, out.stats.banks, out.stats.pages);
+    }
+    if !rep.identical() && std::env::var("DIFFDBG").is_ok() {
+        for (f, (a, b)) in r.frames.iter().zip(&m.frames).enumerate() {
+            let w = a.len() / 240;
+            let rows: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).map(|i| i / w).collect();
+            if !rows.is_empty() {
+                eprintln!("klatka {f}: w={w} wiersze {:?}..{:?} ({})", rows.first(), rows.last(), rows.len());
+            }
+        }
+    }
     assert!(rep.identical(), "{}", rep.text);
     assert_eq!(rep.frames_compared, frames);
 }
@@ -232,4 +244,209 @@ init:   rts
         .word init
 ";
     check(Some(cart8(src)), 40, "");
+}
+
+/// Obraz banku: bajty programu pod `org..org+size`, reszta `$FF` (`$9FFC` różne
+/// od zera – system nie widzi drugiego kartridża); znaki (1 KB od `$9000`) zależne
+/// od banku.
+fn bank_image(src: &str, org: u16, size: usize, k: usize) -> Vec<u8> {
+    let img = assemble(src).unwrap_or_else(|e| panic!("{e}"));
+    let mut v: Vec<u8> = (0..size).map(|i| org as usize + i).map(|a| if img.used[a] { img.mem[a] } else { 0xFF }).collect();
+    if org <= 0x9000 {
+        for i in 0..0x400 {
+            v[0x9000 - org as usize + i] = (i as u8).wrapping_mul(3 + 2 * k as u8) ^ (0x11 * (k as u8 + 1));
+        }
+    }
+    v
+}
+
+/// Procedura banku `k` pod `$8000`: wiersz ekranu zależny od banku, wywołanie kodu
+/// stałego (`$A000`), odczyt tablicy z okna.
+fn bank_routine(k: usize) -> String {
+    let row = 2 + k;
+    format!(
+        "SAVMSC = $58
+        .org $8000
+entry:  lda $80
+        clc
+        adc #{a}
+        ldy #{r0}
+@l:     sta (SAVMSC),y
+        clc
+        adc #1
+        and #$3F
+        iny
+        cpy #{r1}
+        bne @l
+        jsr $A000
+        lda tbl
+        sta $0610,x
+        rts
+tbl:    .byte {t}
+",
+        a = k * 16 + 1,
+        r0 = row * 40,
+        r1 = row * 40 + 20,
+        t = 0x30 + k * 7
+    )
+}
+
+/// Wspólne: czekanie na klatkę i opóźnienie (~11 linii) między przełączeniami, żeby
+/// znaki z różnych banków (DMA ANTIC-a z okna) trafiały na różne linie obrazu.
+const BANK_COMMON: &str = "
+RTCLOK  = $12
+CHBAS   = $02F4
+CTL     = $D500
+";
+
+/// Dane kartridża XEGS z `banks` bankami po 8 KB: kod stały w ostatnim banku
+/// (`$A000`), kod i znaki w bankach 0-2, reszta – same dane (znaki); przełączanie
+/// w środku klatki, przełączenie banku przez kod w oknie (dalszy ciąg w innym
+/// banku pod następnym adresem), odczyt z banku `banks - 24` (bez kodu).
+fn xegs_data(banks: usize) -> Vec<u8> {
+    let fixed = format!(
+        "{BANK_COMMON}
+        .org $A000
+fx_inc: inc $0600
+        rts
+start:  lda #$90
+        sta CHBAS
+loop:   lda RTCLOK+2
+@w:     cmp RTCLOK+2
+        beq @w
+        ldx #0
+@b:     stx CTL
+        stx $81
+        jsr $8000
+        ldy #0
+@d:     dey
+        bne @d
+        inx
+        cpx #3
+        bne @b
+        lda #2
+        sta CTL
+        jsr $8020
+        lda #{data}
+        sta CTL
+        lda $9000
+        sta $0630
+        inc $80
+        jmp loop
+init:   rts
+        .org $BFFA
+        .word start
+        .byte 0, 4
+        .word init
+",
+        data = banks.saturating_sub(24) & 0xFF
+    );
+    let mut data = Vec::new();
+    for k in 0..banks - 1 {
+        let mut src = if k < 3 { bank_routine(k) } else { String::from("        .org $8000\n        .byte 0\n") };
+        if k == 2 {
+            // przełącza na bank 1; następny rozkaz ($8025) pochodzi już z banku 1
+            src.push_str("        .org $8020\n        lda #1\n        sta $D500\n        nop\n        rts\n");
+        }
+        if k == 1 {
+            src.push_str("        .org $8025\n        inc $0601\n        lda $0601\n        sta $02C8\n        rts\n");
+        }
+        data.extend(bank_image(&src, 0x8000, 0x2000, k));
+    }
+    data.extend(bank_image(&fixed, 0xA000, 0x2000, banks - 1));
+    data
+}
+
+/// Kartridż XEGS 32 KB (4 banki) i XEGS z wyłączaniem; bez wskazówek i ze
+/// wskazówkami przebiegu wzorcowego (według banku).
+#[test]
+fn xegs_cartridge() {
+    let data = xegs_data(4);
+    for kind in [12, 33] {
+        if let Ok(dir) = std::env::var("MASZYNA_ATARI_DUMP") {
+            std::fs::write(format!("{dir}/xegs{kind}.car"), Cart::car_file(kind, &data)).unwrap();
+        }
+        let cart = Cart::parse(&Cart::car_file(kind, &data)).unwrap();
+        let sw = Software::cart(Some(cart), maszyna_atari::os::altirra());
+        check_sw(&sw, 60, "", Options::default());
+        let hints = maszyna_atari::refatari::trace_hints(&sw, 60, &Input::default());
+        assert!(hints.bank_hints.len() >= 3, "{:?}", hints.bank_hints.keys());
+        check_sw(&sw, 60, "", hints);
+    }
+}
+
+/// XEGS 512 KB (64 banki, kod w czterech): obrazy okna dla wszystkich banków,
+/// Maszyna potrzebuje więcej niż 1 MB RAM.
+#[test]
+fn xegs_512k() {
+    let cart = Cart::parse(&Cart::car_file(24, &xegs_data(64))).unwrap();
+    let sw = Software::cart(Some(cart), maszyna_atari::os::altirra());
+    let out = sw.translate(&Options::default()).unwrap();
+    assert!(out.ram_kb > 1024, "{} KB", out.ram_kb);
+    check_sw(&sw, 40, "", Options::default());
+}
+
+/// MegaCart 64 KB (4 banki po 16 KB w `$8000-$BFFF`): ten sam kod główny w każdym
+/// banku (przełączanie z okna – dalszy ciąg w nowym banku), procedury i znaki
+/// różne; procedura w RAM wyłącza kartridż, pisze i czyta RAM pod nim, włącza bank 1.
+#[test]
+fn megacart() {
+    let main = format!(
+        "{BANK_COMMON}
+        .org $A000
+fx_inc: inc $0600
+        rts
+start:  ldx #ramend-ramr-1
+@c:     lda ramr,x
+        sta $3000,x
+        dex
+        bpl @c
+        lda #$90
+        sta CHBAS
+loop:   lda RTCLOK+2
+@w:     cmp RTCLOK+2
+        beq @w
+        ldx #0
+@b:     stx CTL
+        stx $81
+        jsr $8000
+        ldy #0
+@d:     dey
+        bne @d
+        inx
+        cpx #4
+        bne @b
+        jsr $3000
+        inc $80
+        jmp loop
+init:   rts
+ramr:   lda #$80
+        sta CTL
+        lda $80
+        sta $8123
+        inc $8123
+        lda $8123
+        sta $0620
+        ldy #240
+        sta (SAVMSC),y
+        lda #1
+        sta CTL
+        rts
+ramend:
+        .org $BFFA
+        .word start
+        .byte 0, 4
+        .word init
+"
+    );
+    let mut data = Vec::new();
+    for k in 0..4 {
+        let src = format!("{}\n{main}", bank_routine(k));
+        data.extend(bank_image(&src, 0x8000, 0x4000, k));
+    }
+    let cart = Cart::parse(&Cart::car_file(28, &data)).unwrap();
+    let sw = Software::cart(Some(cart), maszyna_atari::os::altirra());
+    check_sw(&sw, 60, "", Options::default());
+    let hints = maszyna_atari::refatari::trace_hints(&sw, 60, &Input::default());
+    check_sw(&sw, 60, "", hints);
 }

@@ -14,7 +14,7 @@ Prace idą etapami:
 | 1 | karta Atari, wzorcowy emulator, własny system operacyjny, kartridż testowy | **gotowy** |
 | 2 | tłumacz 6502 → 6809 uogólniony z NES-a, `atari2m translate` / `compare` / `side` | **gotowy** |
 | 3 | prawdziwe kartridże 8 i 16 KB: AltirraOS i Altirra BASIC, klawiatura, kartridż 16 KB | **gotowy** |
-| 4 | pliki `.xex` i kartridże z przełączaniem banków | w planach |
+| 4 | pliki `.xex` (kod w RAM) i kartridże z przełączaniem banków (XEGS, MegaCart) | **gotowy** |
 
 ![Kartridż testowy w atari2m](img/atari_demo.png)
 
@@ -42,6 +42,15 @@ Altirra BASIC jest wbudowany – zamiast pliku wystarczy `basic`:
 ./target/release/atari2m play basic
 ./target/release/atari2m compare basic --trace 2000 --frames 2000 --input '200:"10 FOR I=1 TO 10\nRUN\n"'
 ./target/release/atari2m side basic --trace 3000
+```
+
+Program `.xex` (format DOS) i kartridż z bankami (`.car`) uruchamia się tak samo:
+
+```bash
+./target/release/atari2m asm sw/atari/xexdemo.asm -o xexdemo.xex
+./target/release/atari2m play xexdemo.xex
+./target/release/atari2m compare xexdemo.xex --frames 300 --input 100:14,150:08,170:00
+./target/release/atari2m compare gra.car --trace 2000 --frames 2000
 ```
 
 `--os` wybiera system operacyjny: `altirra` (domyślnie, AltirraOS 3.11), `maszyna`
@@ -138,13 +147,16 @@ Kartę włącza `SYSCTL` b2 (`$FF00`). Wtedy przesłania ROM i RAM pod tymi adre
 | `$FF89` | znacznik I procesora 6502 (IRQ zablokowane) |
 | `$FF8A-$FF8B` | adres wejścia do trybu dokładnego |
 | `$FF8C` | zapis ≠ 0: dodatkowy cykl (przekroczenie strony) |
+| `$FF8D` | zapis `$A5`: opróżnienie portu programu |
 | `$FF8E` | zapis `$A5`: włączenie zasilania układów |
+| `$FF8F` | zapis: dopisanie bajtu do portu programu (do 64 KB) |
 | `$FF90-$FF93` | strony RAM Maszyny z pamięcią Atari `$0000`, `$4000`, `$8000`, `$C000` (dla DMA obrazu) |
 | `$FF98-$FF9B`, `$FF9C-$FF9F` | licznik cykli i licznik klatek (odczyt) |
 | `$FFA0-$FFBF` | GTIA (`$D000-$D01F`) |
 | `$FFC0-$FFCF` | POKEY (`$D200-$D20F`) |
 | `$FFD0-$FFDF` | ANTIC (`$D400-$D40F`) |
 | `$FFE0-$FFE3` | PIA (`$D300-$D303`) |
+| `$FFE4-$FFE5` | port programu (`$D100-$D101`): `$D100` – następny bajt pliku, `$D101` = 1, dopóki zostały bajty |
 
 Przed przewidzeniem przerwania karta liczy „na sucho” na kopii ANTIC-a, ile cykli
 procesora zostało do najbliższego zbocza NMI (DLI, VBI), IRQ timera POKEY albo przyjęcia
@@ -259,12 +271,83 @@ Rysowanie w BASIC-u (GRAPHICS 7, `PLOT`/`DRAWTO`) wymaga chwilowo nawet ok. 25 M
 Przy `maszyna run` bez `--mhz` Maszyna dostaje tyle cykli 6809, ile trzeba, a czas
 płynie według zegara karty (59,9 klatki na sekundę).
 
+## Pliki `.xex`
+
+Plik wykonywalny DOS-a: segmenty `początek, koniec, dane` (nagłówek `$FFFF` przed
+pierwszym), `INITAD` (`$02E2`) wołany po segmencie, który go ustawił, `RUNAD` (`$02E0`)
+na końcu. Nie ma tu stacji dysków ani DOS-u, więc plik leży w **porcie programu** karty
+Atari: `$D100` daje kolejny bajt, `$D101` = 1, dopóki zostały bajty (na Maszynie
+biblioteka wpisuje plik do karty przez `$FF8D`/`$FF8F` przed startem). Ładuje go mała
+ładowarka 6502 dopisana do AltirraOS w wolne miejsce ROM (`$F315`, 217 bajtów `$FF`) i
+wołana zamiast startu z dyskietki: kopiuje segmenty, po każdym woła `INITAD`, na końcu
+ustawia `DOSVEC` na `RUNAD` (domyślnie początek pierwszego segmentu), więc system po
+starcie skacze do programu jak po wczytaniu przez DOS. Pliki `.xex` działają tylko
+z AltirraOS 3.11 (domyślny system); segmenty muszą leżeć w RAM (do `$BFFF`).
+
+`atari2m asm PLIK.asm -o PLIK.xex` składa plik z segmentów w kolejności `.org` (także
+bez `-o`, gdy program ma bajty poniżej `$8000`). Przykład: `sw/atari/xexdemo.asm`
+(segment INIT, wydruk przez CIO, licznik BCD przez `(SAVMSC),Y`, kod samomodyfikujący
+się, joystick i dźwięk).
+
+**Kod w RAM.** Tłumacz dostaje bajty wczytywane z pliku (końcowy obraz po wszystkich
+segmentach) i tłumaczy kod leżący w RAM tak jak kod z ROM. RAM może się jednak zmienić:
+
+* rozkaz zmieniany zapisem pod stały adres (`INC rozkaz+1`, `STA rozkaz+2`) wykonuje
+  interpreter, a następny rozkaz zaczyna blok – kod samomodyfikujący się działa bez
+  sprawdzania w czasie działania;
+* każda strona 6502 z przetłumaczonym kodem w RAM (najwyżej 128) ma **znacznik
+  ważności** w pamięci karty. Wejście do bloku sprawdza znaczniki jego stron
+  (`TST`/`BNE`, z zachowaniem znaczników 6502); strona niezgodna z tłumaczeniem –
+  blok wykonuje interpreter. Zapis do takiej strony przez wskaźnik albo z indeksem idzie
+  przez bibliotekę (`MAPWR`), która porównuje bajt z oczekiwanym i prowadzi licznik
+  niezgodnych bajtów kodu strony – strona wraca do tłumaczenia, gdy kod znów jest taki
+  jak przy tłumaczeniu (np. procedura skopiowana później w to samo miejsce). Strona
+  ważna na starcie, gdy jej bajty kodu są zerami (RAM po włączeniu);
+* tablica skoków dynamicznych (`LOOKUP`) obejmuje całe 64 KB i dla stron niezgodnych
+  odsyła do interpretera.
+
+## Kartridże z przełączaniem banków
+
+| typ `.car` | kartridż | okno przełączane | uwagi |
+|---|---|---|---|
+| 1, 2 | 8 / 16 KB | – | |
+| 12-14, 23-25 | XEGS 32 KB - 1 MB | 8 KB `$8000-$9FFF` | ostatni bank na stałe w `$A000-$BFFF` |
+| 33-38 | XEGS z wyłączaniem 32 KB - 1 MB | jak XEGS | bit 7 wyłącza kartridż (RAM) |
+| 26-32 | MegaCart 16 KB - 1 MB | 16 KB `$8000-$BFFF` | bit 7 wyłącza kartridż |
+
+Bank wybiera zapis pod dowolny adres `$D500-$D5FF` (numer = wartość & (banki-1)), po
+włączeniu jest bank 0. Wzorzec przełącza w ostatnim cyklu rozkazu zapisu (jak przy
+dostępie do układów).
+
+**Na Maszynie** okno 2 pokazuje 16 KB `$8000-$BFFF` aktualnego banku: dla XEGS obraz
+„bank k + ostatni bank”, dla MegaCart sam bank (bank 0 to zwykła strona kartridża,
+dla każdego następnego jest osobna strona). Wyłączony kartridż to strona RAM.
+Procedura `RT_CCTL` zmienia stronę w oknie 2 i stronę DMA karty (`$FF92`), więc ANTIC
+czyta znaki i dane z właściwego banku.
+
+**Tłumaczenie.** Kod poza oknem (system, ostatni bank XEGS) to program główny, a każdy
+bank ma własny program: osobną analizę obrazu „okno = ten bank” i etykiety
+z przyrostkiem banku (`L8000K2`). Wejściami banku są skoki z programu głównego do okna,
+wektory kartridża i wskazówki z przebiegu wzorca (`--trace` zbiera je według banku);
+skoki z banku poza okno są wejściami programu głównego (powtarzane, aż się ustali).
+Skok między programami idzie przez `RT_GOTO` (tablica skoków bieżącego banku, bez bloku
+– interpreter). `LOOKUP` dla adresu w oknie bierze tablice skoków bieżącego banku;
+banki bez kodu (same dane) mają wspólne puste tablice. Zapis pod `$D5xx` (i zapis do
+RAM pod kartridżem, który można wyłączyć) wykonuje interpreter – przełącza bank w
+dokładnym cyklu, a dalej szuka bloku już w nowym banku, więc działa także przełączanie
+z kodu leżącego w oknie (dalszy ciąg w innym banku). `JMP (wsk)` ze wskaźnikiem
+w oknie jest zawsze skokiem dynamicznym.
+
+Pamięć: duże kartridże potrzebują więcej niż 1 MB RAM Maszyny (do 4 MB);
+`atari2m translate` podaje właściwe `--ram`, a program ładujący dysku sprawdza, czy
+pamięci starczy.
+
 ## Pliki kartridży
 
 `.rom` (surowy obraz 8 KB od `$A000` albo 16 KB od `$8000`) i `.car` (nagłówek „CART”,
-typ 1 lub 2). Kartridż 16 KB zajmuje `$8000-$BFFF`; jego dane (np. display lista i
-tekst) ANTIC czyta prosto z kartridża, także po tłumaczeniu. Inne typy `.car` (z przełączaniem banków) dają czytelny błąd i przyjdą
-w etapie 4.
+typy z tabeli wyżej). Kartridż 16 KB zajmuje `$8000-$BFFF`; jego dane (np. display lista
+i tekst) ANTIC czyta prosto z kartridża, także po tłumaczeniu. Kartridż z bankami musi
+być plikiem `.car` (surowy obraz większy niż 16 KB nie mówi, jaki to typ).
 
 ## Testy
 
@@ -274,6 +357,14 @@ w etapie 4.
   kartridż testowy (300 klatek), kartridż 16 KB z display listą w dolnej połówce,
   AltirraOS bez kartridża (90 klatek) i Altirra BASIC z programem wpisanym skryptem
   (420 klatek, wynik `1 4 9` na ekranie);
+* `.xex`: `xexdemo` (200 klatek z joystickiem) i kod w RAM, który się zmienia (segment
+  INIT nadpisany przez program, zmiana kodu przez wskaźnik – strona traci i odzyskuje
+  zgodność, procedura kopiowana w czasie działania);
+* kartridże z bankami: XEGS 32 KB i XEGS z wyłączaniem (kod w trzech bankach, znaki
+  z okna zmieniane w środku klatki, przełączenie banku z kodu w oknie), XEGS 512 KB
+  (64 banki, ponad 1 MB RAM Maszyny), MegaCart 64 KB (ten sam kod główny w każdym
+  banku, procedura w RAM wyłącza kartridż i pisze RAM pod nim) – bez wskazówek i
+  z `--trace`;
 * tryb dziesiętny po tłumaczeniu: `ADC`/`SBC` ze znanym i nieznanym D, wszystkie
   przeniesienia, znaczniki przez `PHP`;
 * losowe programy 6502 w kartridżu (wszystkie stabilne rozkazy i tryby adresowania,
@@ -288,15 +379,23 @@ w etapie 4.
 * asembler 6502;
 * system bez kartridża (napis na ekranie);
 * tryb dziesiętny 6502;
-* pliki `.car`;
+* pliki `.car` (także banki XEGS i wyłączanie) i `.xex` (segmenty, ładowarka mieści się
+  w AltirraOS);
 * kartridż testowy: ruch gracza, wynik BCD na ekranie, paski DLI, dźwięk po przycisku,
   kolizja ze ścianą.
 
 ## Ograniczenia
 
 * Tylko NTSC.
-* Tłumaczenie: kartridże 8 i 16 KB bez przełączania banków (przełączanie banków i
-  pliki `.xex` – etap 4).
+* Pliki `.xex` tylko z AltirraOS 3.11; segmenty tylko w RAM `$0000-$BFFF` (bez
+  ładowania pod system ani rozszerzonej pamięci 130XE), plik do 64 KB. Programy,
+  które same czytają dalsze dane przez SIO (wieloczęściowe), nie wczytają ich.
+* Kod w RAM poza plikiem `.xex` (np. rozpakowany albo wczytany później) wykonuje
+  interpreter; najwyżej 128 stron 6502 z przetłumaczonym kodem w RAM.
+* Kartridże z bankami: typy XEGS, XEGS z wyłączaniem i MegaCart (bez innych schematów,
+  np. OSS, SpartaDOS X, Williams, AtariMax). XEGS 1 MB i MegaCart 1 MB mieszczą się
+  w 4 MB Maszyny tylko wtedy, gdy kod leży w części banków. Kod w RAM pod wyłączonym
+  kartridżem i zapisy tam wykonuje interpreter.
 * Duże programy (BASIC) potrzebują szybkiej Maszyny: średnio 5–9 MHz, chwilami więcej.
   `--trace N` (wskazówki z przebiegu wzorca) zmniejsza udział interpretera.
 * Nieudokumentowane `RRA`/`ISC` w trybie dziesiętnym liczą binarnie (wzorzec tak samo).

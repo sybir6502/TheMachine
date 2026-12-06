@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = r#"atari2m – kartridże Atari 800 dla Maszyny 6809
 
-  GRA: plik .rom (8 albo 16 KB) lub .car; „basic” = wbudowany Altirra BASIC;
-  pominięta (play, compare, side) = sam system operacyjny bez kartridża.
+  GRA: kartridż .rom (8 albo 16 KB) lub .car (zwykły, XEGS, XEGS z wyłączaniem,
+  MegaCart – do 1 MB), program .xex (tylko z AltirraOS); „basic” = wbudowany
+  Altirra BASIC; pominięta (play, compare, side) = sam system bez kartridża.
   --os altirra|maszyna|PLIK.rom: system operacyjny (domyślnie AltirraOS 3.11;
   „maszyna” = mały system z tego repozytorium; PLIK = własny obraz 10 KB od $D800)
 
@@ -36,8 +37,9 @@ const USAGE: &str = r#"atari2m – kartridże Atari 800 dla Maszyny 6809
   atari2m side [GRA] [--os OS] [--scale N] [--frames N --png PLIK] [--input ...] [--mute]
                      okno: wzorzec i Maszyna obok siebie, ten sam joystick i klawiatura,
                      porównanie obrazu (z --frames i --png bez okna)
-  atari2m asm PLIK.asm [-o PLIK.rom]
+  atari2m asm PLIK.asm [-o PLIK.rom|PLIK.xex]
                      asembluj program 6502 na kartridż (8 KB od $A000 albo 16 KB od $8000)
+                     albo plik .xex (segmenty w kolejności .org; też gdy kod leży poniżej $8000)
 
   skrypt wejścia: wpisy klatka:wartość rozdzielone przecinkiem, spacją lub nową linią
     100:08           bity joysticka i konsoli szesnastkowo (b0 góra, b1 dół, b2 lewo,
@@ -258,12 +260,12 @@ fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
             std::fs::write(&e.path, img).map_err(|e| e.to_string())?;
             store_label(&e.path, &label).map_err(|e| e.to_string())?;
             println!("dysk {} w bibliotece: {}", e.name, e.path.display());
-            println!("uruchomienie: maszyna run --disk {} --video --ram 1024   (w monitorze: B)", e.name);
+            println!("uruchomienie: maszyna run --disk {} --video --ram {}   (w monitorze: B)", e.name, out.ram_kb);
         } else {
             let p = get(&named, "-o").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(format!("{stem}.img")));
             std::fs::write(&p, &out.disk).map_err(|e| format!("{}: {e}", p.display()))?;
             maszyna_host::disk::store_label(&p, &label).map_err(|e| e.to_string())?;
-            println!("dysk startowy: {} ({} KB)", p.display(), out.disk.len() / 1024);
+            println!("dysk startowy: {} ({} KB; maszyna run --ram {})", p.display(), out.disk.len() / 1024, out.ram_kb);
         }
         return Ok(());
     }

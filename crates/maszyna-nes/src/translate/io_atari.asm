@@ -49,7 +49,7 @@ IORD_OS ANDA #$3F
 ;  IOWR: X = adres Atari, B = wartość (poza rejestrami układów: ignorowany)
 IOWR    PSHS D,X
         TFR X,D
-        CMPA #$D0
+{WIOWR}        CMPA #$D0
         BEQ IOWR_G
         CMPA #$D2
         BEQ IOWR_K
@@ -92,6 +92,7 @@ CODEB1  JMP IORD
 ;  zgodna z tłumaczeniem). Zapis przez MAPWR do strony z kodem porównuje bajt
 ;  z oczekiwanym i prowadzi licznik niezgodnych bajtów kodu strony.
 ; ---------------------------------------------------------------------
+R_CBANK EQU {RB}+$4E              ; bank kartridża w oknie ($FF: kartridż wyłączony)
 R_GS    EQU {RB}+$4C
 R_GE    EQU {RB}+$4D
 
@@ -184,7 +185,7 @@ GBITS   FCB 1,2,4,8,16,32,64,128
 ;  niezgodna z tłumaczeniem – brak (wykona interpreter).
 ; ---------------------------------------------------------------------
 LOOKUP  STD R_LKO
-        CMPA #$C0
+{WLOOKUP}        CMPA #$C0
         BHS LKA1
         TFR A,B
         LDX #CODEPG
@@ -237,3 +238,4 @@ LK_FIX  LDA R_W2
         RTS
 LK_NONE LDX #0
         RTS
+{WROUT}

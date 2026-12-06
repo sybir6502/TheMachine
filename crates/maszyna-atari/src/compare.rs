@@ -275,7 +275,7 @@ fn regs(card: &AtariCard) -> (u16, u8, u8, u8) {
 
 /// Przebieg przetłumaczonego programu na Maszynie: dysk startowy, ROM monitora, `B`.
 pub fn run_machine(disk: &[u8], monitor: &[u8], frames: usize, input: &Input, sample_rate: u32, max_6809_cycles: u64) -> Run {
-    let mut ram = vec![0u8; 1024 * 1024];
+    let mut ram = vec![0u8; 4096 * 1024];
     let mut data = disk.to_vec();
     let term = Term { input: b"B\r".iter().copied().collect(), out: String::new() };
     let mut m = Machine::new(&mut ram, monitor, term, RamDisk { data: &mut data }, 2_000_000);

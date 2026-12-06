@@ -48,7 +48,7 @@ pub fn side_by_side(sw: &maszyna_atari::Software, disk: Vec<u8>, scale: usize, m
     let rate = if player.is_some() { SAMPLE_RATE } else { 0 };
     let mut player = player;
     let mut at = sw.boot(rate);
-    let mut ram = vec![0u8; 1024 * 1024];
+    let mut ram = vec![0u8; 4096 * 1024];
     let mut data = disk;
     let mut m = Machine::new(&mut ram, maszyna_host::MONITOR_ROM, AutoBoot(b"B\r".iter().copied().collect()), RamDisk { data: &mut data }, 2_000_000);
     let headless = max_frames > 0 && png.is_some();
