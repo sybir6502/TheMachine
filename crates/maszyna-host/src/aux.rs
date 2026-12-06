@@ -107,7 +107,7 @@ fn bcd(v: u8) -> u32 {
 }
 
 fn to_bcd(v: u32) -> u8 {
-    (((v / 10 % 10) << 4) | v % 10) as u8
+    (((v / 10 % 10) << 4) | (v % 10)) as u8
 }
 
 impl Ft817Sim {
