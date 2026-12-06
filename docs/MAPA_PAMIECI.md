@@ -67,6 +67,7 @@ Zasady, których trzymają się monitor i programy przykładowe:
 | `$FF00-$FF7F` | **rejestry urządzeń** – zawsze, przesłaniają ROM i RAM |
 | `$FF80-$FFFF` | ROM (w tym wektory przerwań `$FFF0-$FFFF`), gdy ROM jest włączony |
 | `$FE00-$FEFF`, `$FF80-$FFBF` | **karta NES**, gdy `SYSCTL` b1 = 1 (przesłania ROM i RAM; patrz [NES.md](NES.md)) |
+| `$FC00-$FEFF`, `$FF80-$FFEF` | **karta Atari**, gdy `SYSCTL` b2 = 1 (przesłania ROM i RAM; patrz [ATARI.md](ATARI.md#karta-w-przestrzeni-maszyny)) |
 
 Zapisy pod adresy ROM-u trafiają do RAM-u leżącego pod spodem. Po wyłączeniu ROM-u
 (`SYSCTL` = 0) cały obszar `$E000-$FFFF` poza I/O jest RAM-em i program musi sam
@@ -153,7 +154,7 @@ Nieużywane adresy z tego obszaru zwracają przy odczycie `$FF`, a zapis do nich
 
 | adres | R/W | nazwa | znaczenie |
 |---|---|---|---|
-| `$FF00` | R/W | SYSCTL | b0 = ROM włączony, b1 = karta NES widoczna (`$FE00-$FEFF`, `$FF80-$FFBF`) |
+| `$FF00` | R/W | SYSCTL | b0 = ROM włączony, b1 = karta NES widoczna (`$FE00-$FEFF`, `$FF80-$FFBF`), b2 = karta Atari widoczna (`$FC00-$FEFF`, `$FF80-$FFEF`) |
 | `$FF01` | W | EXIT | zatrzymanie emulatora z kodem wyjścia = zapisana wartość |
 | `$FF02` | R | ID | `'M'` – identyfikator Maszyny |
 | `$FF03` | R | PAGES | liczba stron RAM po 16 KB (0 = 256) |
@@ -271,6 +272,8 @@ $FF2C-$FF2F  wolne       $FF54-$FF56  port AUX
 
 przy SYSCTL b1 = 1: $FE00-$FEFF port czasu karty NES, $FF80-$FFBF rejestry karty NES
 (PPU, sterowanie, APU i pady) – szczegóły w NES.md
+przy SYSCTL b2 = 1: $FC00-$FDFF pamięć karty Atari, $FE00-$FEFF jej port czasu,
+$FF80-$FFEF rejestry karty Atari (sterowanie, GTIA, POKEY, ANTIC, PIA) – szczegóły w ATARI.md
 ```
 
 ## 7. Pamięć obrazu (strona 4)

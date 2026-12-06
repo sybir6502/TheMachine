@@ -3,5 +3,6 @@
 
 pub mod asm6502;
 pub mod cart;
+pub mod compare;
 pub mod os;
 pub mod refatari;

@@ -16,7 +16,7 @@
 //! ## Rejestry wejścia/wyjścia
 //!
 //! ```text
-//! $FF00 SYSCTL  R/W  b0 = ROM włączony, b1 = karta NES widoczna ($FE00-$FEFF, $FF80-$FFBF)
+//! $FF00 SYSCTL  R/W  b0 = ROM włączony, b1 = karta NES widoczna ($FE00-$FEFF, $FF80-$FFBF), b2 = karta Atari ($FE00-$FEFF, $FF80-$FFEF)
 //! $FF01 EXIT    W    zatrzymanie emulatora z kodem wyjścia (dla hosta/testów)
 //! $FF02 ID      R    'M' (identyfikator Maszyny)
 //! $FF03 PAGES   R    liczba stron RAM (16 KB każda; 0 = 256 stron)
@@ -32,6 +32,8 @@
 //! $FF70-$FF7C        kontroler sieci (patrz devices::net)
 //! $FE00-$FEFF        karta NES: port czasu (gdy SYSCTL b1 = 1; patrz devices::nes)
 //! $FF80-$FFBF        karta NES: rejestry PPU, APU, padów (gdy SYSCTL b1 = 1)
+//! $FE00-$FEFF        karta Atari: port czasu (gdy SYSCTL b2 = 1; patrz devices::atari)
+//! $FF80-$FFEF        karta Atari: sterowanie, GTIA, POKEY, ANTIC, PIA (gdy SYSCTL b2 = 1)
 //! ```
 
 use crate::bus::Bus;
@@ -78,6 +80,9 @@ pub struct System<'a, T: Terminal, D: Storage> {
     /// Karta NES (grafika, dźwięk i pady NES; patrz [`crate::devices::nes`]).
     #[cfg(feature = "nes")]
     pub nes: crate::devices::nes::NesCard,
+    /// Karta Atari (ANTIC, GTIA, POKEY, PIA; patrz [`crate::devices::atari`]).
+    #[cfg(feature = "atari")]
+    pub atari: crate::devices::atari::AtariCard,
     /// Stan klawiszy do gier (rejestr $FF50), ustawiany przez platformę:
     /// b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja. Bez klawiatury z takim stanem pozostaje 0.
     pub keys: u8,
@@ -134,6 +139,8 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.net.reset();
         #[cfg(feature = "nes")]
         self.nes.reset();
+        #[cfg(feature = "atari")]
+        self.atari.reset();
     }
 
     pub fn irq(&self) -> bool {
@@ -196,10 +203,40 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         }
     }
 
+    fn atari_enabled(&self) -> bool {
+        #[cfg(feature = "atari")]
+        return self.atari.enabled;
+        #[cfg(not(feature = "atari"))]
+        return false;
+    }
+
+    /// Bajt pamięci Atari widziany przez kartę (DMA) – według stron fizycznych $FF90-$FF93.
+    #[cfg(feature = "atari")]
+    fn atari_mem(ram: &[u8], pages: [u8; 4], addr: u16) -> u8 {
+        let p = crate::devices::atari::AtariCard::phys(pages, addr);
+        if p < ram.len() {
+            ram[p]
+        } else {
+            0xFF
+        }
+    }
+
+    #[cfg(feature = "atari")]
+    fn atari_read(&mut self, addr: u16) -> u8 {
+        let (ram, ap) = (&*self.ram, self.atari.mem_pages);
+        self.atari.read(addr, &|a: u16| Self::atari_mem(ram, ap, a))
+    }
+
+    #[cfg(feature = "atari")]
+    fn atari_write(&mut self, addr: u16, val: u8) {
+        let (ram, ap) = (&*self.ram, self.atari.mem_pages);
+        self.atari.write(addr, val, &|a: u16| Self::atari_mem(ram, ap, a));
+    }
+
     fn io_read(&mut self, addr: u16) -> u8 {
         let off = (addr & 0x7F) as u8;
         match off {
-            0x00 => self.rom_enabled as u8 | (self.nes_enabled() as u8) << 1,
+            0x00 => self.rom_enabled as u8 | (self.nes_enabled() as u8) << 1 | (self.atari_enabled() as u8) << 2,
             0x02 => MACHINE_ID,
             0x03 => self.pages as u8,
             0x08..=0x0B => self.mmu[(off - 8) as usize],
@@ -224,6 +261,10 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
                 #[cfg(feature = "nes")]
                 {
                     self.nes.enabled = val & 2 != 0;
+                }
+                #[cfg(feature = "atari")]
+                {
+                    self.atari.enabled = val & 4 != 0;
                 }
             }
             0x01 => self.exit_code = Some(val),
@@ -319,6 +360,10 @@ impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
         if self.nes.decodes(addr) {
             return self.nes_read(addr);
         }
+        #[cfg(feature = "atari")]
+        if self.atari.decodes(addr) {
+            return self.atari_read(addr);
+        }
         if self.rom_enabled && addr as u32 >= self.rom_base {
             return self.rom[(addr as u32 - self.rom_base) as usize];
         }
@@ -334,6 +379,11 @@ impl<T: Terminal, D: Storage> Bus for System<'_, T, D> {
         #[cfg(feature = "nes")]
         if self.nes.decodes(addr) {
             self.nes_write(addr, val);
+            return;
+        }
+        #[cfg(feature = "atari")]
+        if self.atari.decodes(addr) {
+            self.atari_write(addr, val);
             return;
         }
         let p = self.phys(addr);
@@ -385,6 +435,8 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 aux: AuxPort::new(),
                 #[cfg(feature = "nes")]
                 nes: crate::devices::nes::NesCard::new(),
+                #[cfg(feature = "atari")]
+                atari: crate::devices::atari::AtariCard::new(),
                 keys: 0,
                 exit_code: None,
                 poll_acc: 0,

@@ -233,7 +233,7 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
     let rt_probe = runtime_source(t, rom, &prog, Pages::new(b0, 1), &[0; 64]);
     let rt = maszyna_asm::assemble(&rt_probe).map_err(asm_err)?;
     let rt_end = rt.symbol("RT_END").ok_or("brak RT_END")?;
-    let lib_limit = if atari { 0xF600u32 } else { TRAMP as u32 - 0x40 };
+    let lib_limit = if atari { 0xF400u32 } else { TRAMP as u32 - 0x40 };
     if rt_end as u32 > lib_limit {
         return Err(format!("biblioteka za duża (koniec ${rt_end:04X})"));
     }
@@ -246,7 +246,7 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
             fixed.push((0x4000, 0x8000));
         }
     }
-    let bank_range = if atari { (rt_end, 0xFE00) } else { (0xC000, 0xFE00) };
+    let bank_range = if atari { (rt_end, 0xFC00) } else { (0xC000, 0xFE00) };
     let first_region = if fixed.is_empty() { Region::Bank(0) } else { Region::Fixed(0) };
     let range = |r: Region| match r {
         Region::Fixed(i) => fixed[i],
@@ -539,12 +539,14 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
         check_empty(&main, 0x0000, 0xC000, "pamięci Atari")?;
         check_empty(&main, rt_end as usize, 0x10000, "banków")?;
         let img = |a: usize| if t.rom[a] { t.image[a] } else { 0 };
-        for (k, p) in [P_LOW, P_W1, P_W2, P_OS].iter().enumerate() {
+        for (k, p) in [P_LOW, P_W1, P_W2].iter().enumerate() {
             pages_out.push((*p, (k * 0x4000..(k + 1) * 0x4000).map(img).collect()));
         }
+        // system: surowy obraz ($FF poza ROM, jak pusta szyna)
+        pages_out.push((P_OS, t.image[0xC000..].to_vec()));
         let lib = page_of(&main, 0xC000);
         for (k, a) in bank_asm.iter().enumerate() {
-            check_empty(a, 0xFE00, 0x10000, "urządzeń")?;
+            check_empty(a, 0xFC00, 0x10000, "karty Atari")?;
             check_empty(a, 0x0000, rt_end as usize, "poza bankiem")?;
             let mut p = page_of(a, 0xC000);
             p[..(rt_end - 0xC000) as usize].copy_from_slice(&lib[..(rt_end - 0xC000) as usize]);
@@ -611,7 +613,8 @@ fn asm_err(e: Vec<maszyna_asm::AsmError>) -> String {
 /// Źródło biblioteki z parametrami, interpreterem i tablicami odwzorowań.
 fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, revn: &[u16]) -> String {
     let atari = t.is_atari();
-    let stack = if atari { t.rt_base } else { 0x0A00 };
+    // Atari: zmienne i stos w pamięci karty $FC00-$FDFF (wspólnej dla banków)
+    let stack = if atari { 0xFE00 } else { 0x0A00 };
     let io = if atari { IO_ATARI } else { IO_NES };
     let mut s = RUNTIME
         .replace("{IO}", io)
@@ -640,7 +643,7 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
     } else {
         s.push_str(&card_setup(t, rom.expect("dane gry NES"), pages));
     }
-    s.push_str(&interp::generate());
+    s.push_str(&interp::generate(t.decimal()));
     // odwzorowania stron 6502 -> 6809 (odczyt, zapis); $FF = urządzenie/ROM
     for (name, f) in [("RDMAP", 0), ("WRMAP", 1)] {
         s.push_str(name);

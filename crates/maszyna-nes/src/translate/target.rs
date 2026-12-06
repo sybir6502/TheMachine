@@ -42,7 +42,7 @@ pub struct Target {
     pub cart: (u16, u32),
     /// Adres zmiennych biblioteki (R_XH...).
     pub rb: u16,
-    /// Początek biblioteki i szczyt stosu 6809.
+    /// Początek biblioteki.
     pub rt_base: u16,
 }
 
@@ -74,7 +74,7 @@ impl Target {
         image[os_at..].copy_from_slice(os);
         rom[os_at..].iter_mut().for_each(|r| *r = true);
         let ram_end = if cart.is_empty() { 0xC000 } else { base };
-        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xC000, rt_base: 0xC100 }
+        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xFC00, rt_base: 0xC000 }
     }
 
     pub fn is_atari(&self) -> bool {

@@ -127,6 +127,34 @@ impl Pokey {
         }
     }
 
+    /// Najmniej cykli do zgłoszenia przerwania timera (1, 2 lub 4); `Some(0)` –
+    /// przerwanie już zgłoszone, `None` – żaden włączony timer nie przerwie.
+    pub fn cycles_to_irq(&self) -> Option<u32> {
+        if self.irq() {
+            return Some(0);
+        }
+        let mut best: Option<u32> = None;
+        for (ch, bit) in [(0usize, 1u8), (1, 2), (3, 4)] {
+            if self.irqen & bit == 0 || self.joined_lo(ch) {
+                continue;
+            }
+            let fast = match ch {
+                1 if self.audctl & 0x10 != 0 => self.audctl & 0x40 != 0,
+                3 if self.audctl & 0x08 != 0 => self.audctl & 0x20 != 0,
+                _ => (ch == 0 && self.audctl & 0x40 != 0) || (ch == 2 && self.audctl & 0x20 != 0),
+            };
+            let n = self.counter[ch].max(1);
+            let t = if fast {
+                n
+            } else {
+                let basep = if self.audctl & 1 != 0 { 114 } else { 28 };
+                self.base + (n - 1) * basep
+            };
+            best = Some(best.map_or(t, |b| b.min(t)));
+        }
+        best
+    }
+
     fn joined_lo(&self, ch: usize) -> bool {
         (ch == 0 && self.audctl & 0x10 != 0) || (ch == 2 && self.audctl & 0x08 != 0)
     }

@@ -15,6 +15,7 @@ dependencies = [
  "maszyna-atari",
  "maszyna-core",
  "maszyna-host",
+ "maszyna-nes",
  "minifb",
 ]
 
@@ -327,6 +328,7 @@ version = "0.1.0"
 name = "maszyna-atari"
 version = "0.1.0"
 dependencies = [
+ "maszyna-asm",
  "maszyna-core",
  "maszyna-nes",
 ]

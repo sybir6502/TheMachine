@@ -10,7 +10,7 @@ name = "maszyna"
 path = "src/main.rs"
 
 [dependencies]
-maszyna-core = { path = "../maszyna-core", features = ["nes"] }
+maszyna-core = { path = "../maszyna-core", features = ["nes", "atari"] }
 maszyna-asm = { path = "../maszyna-asm" }
 maszyna-pascal = { path = "../maszyna-pascal" }
 crossterm = "0.28"

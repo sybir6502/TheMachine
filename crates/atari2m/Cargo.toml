@@ -1,6 +1,6 @@
 [package]
 name = "atari2m"
-description = "atari2m: kartridze Atari 800 na Maszynie 6809 (wzorcowy emulator, asembler 6502)"
+description = "atari2m: kartridze Atari 800 na Maszynie 6809 (wzorcowy emulator, asembler 6502, tlumaczenie 6502 -> 6809)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,4 +9,5 @@ license.workspace = true
 maszyna-core = { path = "../maszyna-core", features = ["atari"] }
 maszyna-host = { path = "../maszyna-host" }
 maszyna-atari = { path = "../maszyna-atari" }
+maszyna-nes = { path = "../maszyna-nes" }
 minifb = { version = "0.27", default-features = false, features = ["x11"] }

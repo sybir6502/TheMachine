@@ -68,3 +68,15 @@ IOWR_S  ABX
         STB ,X
         PULS D,X,PC
 
+
+;  Kod poza oknami (ROM systemu): rozkaz pobierany bajt po bajcie
+MCO_E   LEAS 4,S                ; D i adres powrotu z MAPCODE
+        LDX R_EA
+        JMP IL_SLOW
+
+;  CODEB: X = adres Atari kodu -> B = bajt (bez synchronizacji czasu)
+CODEB   CMPX #$C000
+        BHS CODEB1
+        LDB ,X
+        RTS
+CODEB1  JMP IORD

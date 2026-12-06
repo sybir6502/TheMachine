@@ -55,6 +55,7 @@ struct ModeLine {
     bytes: u16,
 }
 
+#[derive(Clone)]
 pub struct Antic {
     pub dmactl: u8,
     pub chactl: u8,

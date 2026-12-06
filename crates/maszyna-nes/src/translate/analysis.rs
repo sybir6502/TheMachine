@@ -205,7 +205,10 @@ impl Program {
             }
         }
             // tablice skoków (adres-1 na stosie + RTS, albo JMP (wsk)) odczytane z ROM
-            let found = Self::jump_tables(&insns, tg, &mut tables_done);
+            let mut found = Self::jump_tables(&insns, tg, &mut tables_done);
+            if tg.is_atari() {
+                found.extend(Self::vector_stores(&insns, tg).into_iter().filter(|t| !dynamic.contains(t)));
+            }
             // cele tablic są wejściami dynamicznymi także wtedy, gdy kod już znaleziono inaczej
             dynamic.extend(found.iter().copied());
             let new: Vec<u16> = found.into_iter().filter(|t| !insns.contains_key(t)).collect();
@@ -300,6 +303,80 @@ impl Program {
     }
 
     /// Czy kod pod `t` wygląda na kod: kilka poprawnych rozkazów oficjalnych.
+    /// Atari: adresy procedur wpisywane stałymi do wektorów systemu (`LDA #<p / STA VDSLST /
+    /// LDA #>p / STA VDSLST+1`, albo `LDY #<p / LDX #>p / JSR SETVBV`). Program skacze
+    /// do nich pośrednio, więc są wejściami dynamicznymi.
+    fn vector_stores(insns: &BTreeMap<u16, Insn>, tg: &Target) -> Vec<u16> {
+        use Mnem::*;
+        const SETVBV: u16 = 0xE45C;
+        let mut out = Vec::new();
+        let (mut a, mut x, mut y): (Option<u8>, Option<u8>, Option<u8>) = (None, None, None);
+        let mut stored: BTreeMap<u16, u8> = BTreeMap::new();
+        let mut prev_next = None;
+        let add = |t: u16, out: &mut Vec<u16>| {
+            if Self::looks_like_code(tg, t) {
+                out.push(t);
+            }
+        };
+        for (&pc, i) in insns {
+            if prev_next != Some(pc) {
+                (a, x, y) = (None, None, None);
+                stored.clear();
+            }
+            prev_next = if i.ends_block() && i.op.mnem != Jsr { None } else { Some(i.next()) };
+            let imm = (i.op.mode == Mode::Imm).then_some(i.b1);
+            let dst = match i.op.mode {
+                Mode::Abs => Some(i.word()),
+                Mode::Zp => Some(i.b1 as u16),
+                _ => None,
+            };
+            match i.op.mnem {
+                Lda => a = imm,
+                Ldx => x = imm,
+                Ldy => y = imm,
+                Tax => x = a,
+                Tay => y = a,
+                Txa => a = x,
+                Tya => a = y,
+                Sta | Stx | Sty => {
+                    let v = match i.op.mnem {
+                        Sta => a,
+                        Stx => x,
+                        _ => y,
+                    };
+                    // tylko wektory systemu: $0200-$022F, DOSVEC, DOSINI
+                    let vector = |d: u16| (0x0200..0x0230).contains(&d) || (0x0A..0x0E).contains(&d);
+                    if let (Some(d), Some(v)) = (dst.filter(|&d| vector(d)), v) {
+                        stored.insert(d, v);
+                        if let Some(&lo) = stored.get(&d.wrapping_sub(1)) {
+                            add(u16::from_le_bytes([lo, v]), &mut out);
+                        }
+                        if let Some(&hi) = stored.get(&d.wrapping_add(1)) {
+                            add(u16::from_le_bytes([v, hi]), &mut out);
+                        }
+                    } else if let Some(d) = dst {
+                        stored.remove(&d);
+                    }
+                }
+                Jsr => {
+                    if i.word() == SETVBV {
+                        if let (Some(lo), Some(hi)) = (y, x) {
+                            add(u16::from_le_bytes([lo, hi]), &mut out);
+                        }
+                    }
+                    (a, x, y) = (None, None, None);
+                }
+                Ora | And | Eor | Adc | Sbc | Pla => a = None,
+                Asl | Lsr | Rol | Ror if i.op.mode == Mode::Acc => a = None,
+                Inx | Dex | Tsx => x = None,
+                Iny | Dey => y = None,
+                m if !i.op.official || m == Kil => (a, x, y) = (None, None, None),
+                _ => {}
+            }
+        }
+        out
+    }
+
     fn looks_like_code(tg: &Target, t: u16) -> bool {
         let rd = |a: u16| tg.read(a);
         if !tg.is_rom(t) {

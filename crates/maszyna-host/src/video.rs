@@ -15,6 +15,15 @@ pub const FRAME_H: usize = HEIGHT + 2 * BORDER;
 pub const NES_FRAME_W: usize = 256 + 2 * BORDER;
 pub const NES_FRAME_H: usize = 240 + 2 * BORDER;
 
+/// Klatka obrazu karty Atari (192×240 – punkt Atari to dwa półtakty koloru – z ramką).
+pub const ATARI_FRAME_W: usize = maszyna_core::devices::atari::WIDTH / 2 + 2 * BORDER;
+pub const ATARI_FRAME_H: usize = maszyna_core::devices::atari::HEIGHT + 2 * BORDER;
+
+/// Czy okno pokazuje obraz karty Atari?
+pub fn atari_display<T: Terminal, S: Storage>(sys: &System<T, S>) -> bool {
+    sys.atari.enabled && sys.atari.display
+}
+
 /// Czy okno pokazuje obraz karty NES?
 pub fn nes_display<T: Terminal, S: Storage>(sys: &System<T, S>) -> bool {
     sys.nes.enabled && sys.nes.display
@@ -24,6 +33,8 @@ pub fn nes_display<T: Terminal, S: Storage>(sys: &System<T, S>) -> bool {
 pub fn frame_dims<T: Terminal, S: Storage>(sys: &System<T, S>) -> (usize, usize) {
     if nes_display(sys) {
         (NES_FRAME_W, NES_FRAME_H)
+    } else if atari_display(sys) {
+        (ATARI_FRAME_W, ATARI_FRAME_H)
     } else {
         (FRAME_W, FRAME_H)
     }
@@ -41,14 +52,32 @@ pub fn render_nes(ppu: &maszyna_core::devices::nes::ppu::Ppu, out: &mut Vec<u32>
     }
 }
 
+/// Rysuje obraz Atari (ostatnia ukończona klatka, co drugi półtakt) w ramce.
+pub fn render_atari(frame: &[u8], out: &mut [u32], w: usize, x0: usize, y0: usize) {
+    use maszyna_core::devices::atari::{palette::rgb, HEIGHT, WIDTH};
+    for y in 0..HEIGHT {
+        let row = &mut out[(y + y0) * w + x0..][..WIDTH / 2];
+        for (x, px) in row.iter_mut().enumerate() {
+            *px = rgb(frame[y * WIDTH + 2 * x]);
+        }
+    }
+}
+
 /// Rysuje całą klatkę (z ramką) jako 0xRRGGBB; zwraca jej wymiary
-/// (`FRAME_W × FRAME_H`, a przy obrazie karty NES `NES_FRAME_W × NES_FRAME_H`).
+/// (`FRAME_W × FRAME_H`, przy obrazie karty NES `NES_FRAME_W × NES_FRAME_H`,
+/// przy obrazie karty Atari `ATARI_FRAME_W × ATARI_FRAME_H`).
 pub fn render_frame<T: Terminal, S: Storage>(sys: &System<T, S>, out: &mut Vec<u32>) -> (usize, usize) {
     if nes_display(sys) {
         out.clear();
         out.resize(NES_FRAME_W * NES_FRAME_H, 0);
         render_nes(&sys.nes.ppu, out, NES_FRAME_W, BORDER, BORDER);
         return (NES_FRAME_W, NES_FRAME_H);
+    }
+    if atari_display(sys) {
+        out.clear();
+        out.resize(ATARI_FRAME_W * ATARI_FRAME_H, 0);
+        render_atari(&sys.atari.frame, out, ATARI_FRAME_W, BORDER, BORDER);
+        return (ATARI_FRAME_W, ATARI_FRAME_H);
     }
     out.clear();
     out.resize(FRAME_W * FRAME_H, PALETTE_RGB[sys.video.border as usize]);
@@ -82,7 +111,7 @@ struct KeyForwarder {
     ctrl: bool,
     /// Stan klawiszy dla rejestru $FF50.
     keys: Arc<AtomicU8>,
-    /// Stan pada NES (karta NES).
+    /// Stan pada NES (karta NES; karta Atari: joystick).
     pad: Arc<AtomicU8>,
 }
 

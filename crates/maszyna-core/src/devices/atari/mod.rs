@@ -92,7 +92,30 @@ pub struct AtariCard {
     /// Znacznik I procesora 6502.
     pub i_flag: bool,
     pub nmis_taken: u64,
+    /// Przyjęte przerwania (NMI i IRQ) – do pętli czekania.
+    ints_taken: u64,
+    idle_mark: (bool, u64),
+    /// Karta widoczna w przestrzeni Maszyny (SYSCTL b2).
+    pub enabled: bool,
+    /// Obraz Atari zastępuje obraz zwykłej karty graficznej.
+    pub display: bool,
+    /// Adres procedury trybu dokładnego.
+    pub precise_vec: u16,
+    serve: [u8; 2],
+    serve_left: u8,
+    /// Strony fizyczne Maszyny z pamięcią Atari `$0000`, `$4000`, `$8000`, `$C000`.
+    pub mem_pages: [u8; 4],
+    pub stats: CardStats,
+    /// Śledzenie dostępów do rejestrów (cykl, adres, wartość, zapis).
+    pub io_hook: Option<fn(u64, u16, u8, bool)>,
+    /// Pamięć karty `$FC00-$FDFF` (zmienne i stos biblioteki tłumaczonego programu –
+    /// wspólne dla wszystkich banków kodu w oknie 3).
+    pub sram: [u8; SRAM_SIZE],
 }
+
+/// Pamięć karty pod `$FC00`.
+pub const SRAM_BASE: u16 = 0xFC00;
+pub const SRAM_SIZE: usize = 0x200;
 
 impl Default for AtariCard {
     fn default() -> Self {
@@ -125,6 +148,17 @@ impl AtariCard {
             nmi_cycle: 0,
             i_flag: true,
             nmis_taken: 0,
+            ints_taken: 0,
+            idle_mark: (false, 0),
+            enabled: false,
+            display: false,
+            precise_vec: 0,
+            serve: [0; 2],
+            serve_left: 0,
+            mem_pages: [0; 4],
+            stats: CardStats::default(),
+            io_hook: None,
+            sram: [0; SRAM_SIZE],
         }
     }
 
@@ -148,6 +182,10 @@ impl AtariCard {
         self.nmi_cycle = 0;
         self.i_flag = true;
         self.nmis_taken = 0;
+        self.ints_taken = 0;
+        self.idle_mark = (false, 0);
+        self.serve_left = 0;
+        self.stats = CardStats::default();
         self.apply_controls();
     }
 
@@ -179,19 +217,25 @@ impl AtariCard {
         hpos >= STEAL_START && hpos < STEAL_START + self.steal
     }
 
+    /// ANTIC na początku linii `line`: (cykle zabrane przez DMA, DLI w tej linii).
+    fn antic_line<M: AtariMem>(antic: &mut Antic, line: u16, mem: &M) -> (u8, bool) {
+        if (FIRST_LINE..VBLANK_LINE).contains(&(line.wrapping_sub(1) % LINES)) || line == 0 {
+            antic.end_line();
+        }
+        if (FIRST_LINE..VBLANK_LINE).contains(&line) {
+            let (s, dli) = antic.start_line(line, mem);
+            let pm = (antic.dmactl & 0x08 != 0) as u8 * 4 + (antic.dmactl & 0x0C != 0) as u8;
+            ((REFRESH + s + pm).min(WSYNC_POS - STEAL_START - 1), dli)
+        } else {
+            (REFRESH, false)
+        }
+    }
+
     /// Początek linii.
     fn line_start<M: AtariMem>(&mut self, mem: &M) {
-        if (FIRST_LINE..VBLANK_LINE).contains(&(self.line.wrapping_sub(1) % LINES)) || self.line == 0 {
-            self.antic.end_line();
-        }
-        self.steal = REFRESH;
-        self.dli_here = false;
-        if (FIRST_LINE..VBLANK_LINE).contains(&self.line) {
-            let (s, dli) = self.antic.start_line(self.line, mem);
-            let pm = (self.antic.dmactl & 0x08 != 0) as u8 * 4 + (self.antic.dmactl & 0x0C != 0) as u8;
-            self.steal = (REFRESH + s + pm).min(WSYNC_POS - STEAL_START - 1);
-            self.dli_here = dli;
-        }
+        let (steal, dli) = Self::antic_line(&mut self.antic, self.line, mem);
+        self.steal = steal;
+        self.dli_here = dli;
         if self.line == VBLANK_LINE {
             self.frames_done += 1;
             if let Some(c) = self.controls_next.take() {
@@ -273,9 +317,11 @@ impl AtariCard {
         if self.nmi_pending && self.nmi_cycle + 2 <= self.cycles {
             self.nmi_pending = false;
             self.nmis_taken += 1;
+            self.ints_taken += 1;
             return 0x80;
         }
         if !self.i_flag && self.pokey.irq() {
+            self.ints_taken += 1;
             return 0x40;
         }
         0
@@ -283,6 +329,23 @@ impl AtariCard {
 
     /// Odczyt rejestru (adres w przestrzeni Atari).
     pub fn cpu_read(&mut self, addr: u16) -> u8 {
+        let v = self.cpu_read_inner(addr);
+        if let Some(h) = self.io_hook {
+            h(self.cycles, Self::canon(addr), v, false);
+        }
+        v
+    }
+
+    /// Adres rejestru bez odbić.
+    pub fn canon(addr: u16) -> u16 {
+        addr & match addr >> 8 {
+            0xD0 => 0xFF1F,
+            0xD3 => 0xFF03,
+            _ => 0xFF0F,
+        }
+    }
+
+    fn cpu_read_inner(&mut self, addr: u16) -> u8 {
         let r = addr as u8;
         match addr >> 8 {
             0xD0 => self.gtia.read(r),
@@ -312,6 +375,9 @@ impl AtariCard {
 
     /// Zapis rejestru (adres w przestrzeni Atari).
     pub fn cpu_write(&mut self, addr: u16, val: u8) {
+        if let Some(h) = self.io_hook {
+            h(self.cycles, Self::canon(addr), val, true);
+        }
         let r = addr as u8;
         match addr >> 8 {
             0xD0 => self.gtia.write(r, val),
@@ -337,7 +403,239 @@ impl AtariCard {
 
     /// Czy adres Atari to rejestr układu (a nie pamięć)?
     pub fn is_io(addr: u16) -> bool {
-        (0xD000..=0xD4FF).contains(&addr)
+        matches!(addr >> 8, 0xD0 | 0xD2 | 0xD3 | 0xD4)
+    }
+}
+
+// ----------------------------------------------------------------------
+// Karta w przestrzeni Maszyny (gdy SYSCTL b2 = 1)
+// ----------------------------------------------------------------------
+
+/// Zapas (w cyklach) przy przewidywaniu przerwań w oknie czasu.
+pub const MARGIN: u32 = 24;
+pub const OP_RTS: u8 = 0x39;
+pub const OP_JMP: u8 = 0x7E;
+
+/// Statystyki pracy karty.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CardStats {
+    pub windows: u64,
+    pub precise: u64,
+    pub steps: u64,
+    pub idle_calls: u64,
+    pub idle_skipped: u64,
+}
+
+impl AtariCard {
+    /// Ile cykli procesora (najwyżej `limit`) minie do najbliższej chwili, w której
+    /// może pojawić się przerwanie: zbocze NMI (DLI, VBI), IRQ timera POKEY, klawisz
+    /// przyjmowany na początku VBI. Liczone „na sucho” na kopii stanu ANTIC-a
+    /// (z cyklami zabieranymi przez DMA i czekaniem po `WSYNC`). Gdy `frame_end`,
+    /// początek VBI (koniec klatki) też jest zdarzeniem.
+    pub fn cpu_cycles_to_event<M: AtariMem>(&self, limit: u32, frame_end: bool, mem: &M) -> u32 {
+        if self.nmi_pending {
+            return 0;
+        }
+        let irq = if self.i_flag { None } else { self.pokey.cycles_to_irq() };
+        if irq == Some(0) {
+            return 0;
+        }
+        let mut antic = self.antic.clone();
+        let (mut line, mut hpos, mut steal, mut dli) = (self.line, self.hpos, self.steal, self.dli_here);
+        // 0 = bez WSYNC, 1 = czekanie na początek linii, 2 = czekanie na cykl 105
+        let mut ws = match (self.wsync, self.hpos >= WSYNC_POS) {
+            (false, _) => 0,
+            (true, true) => 1,
+            (true, false) => 2,
+        };
+        let (mut ticks, mut cpu) = (0u32, 0u32);
+        loop {
+            let stolen = hpos >= STEAL_START && hpos < STEAL_START + steal;
+            hpos += 1;
+            if hpos == CYCLES_PER_LINE {
+                hpos = 0;
+                line = (line + 1) % LINES;
+                let (s, d) = Self::antic_line(&mut antic, line, mem);
+                steal = s;
+                dli = d;
+                if line == VBLANK_LINE && (frame_end || (!self.i_flag && self.pokey.irqen & 0xC0 != 0)) {
+                    return cpu;
+                }
+            }
+            if (hpos == 7 && line == VBLANK_LINE && antic.nmien & 0x40 != 0) || (hpos == 8 && dli && antic.nmien & 0x80 != 0) {
+                return cpu;
+            }
+            ticks += 1;
+            if irq.is_some_and(|t| ticks >= t) {
+                return cpu;
+            }
+            match ws {
+                1 => {
+                    if hpos == 0 {
+                        ws = 2;
+                    }
+                }
+                2 => {
+                    if hpos >= WSYNC_POS {
+                        ws = 0;
+                    }
+                }
+                _ => {
+                    if !stolen {
+                        cpu += 1;
+                        if cpu >= limit {
+                            return limit;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Okno czasu dla segmentu `n` cykli: `true` = w tym czasie może wypaść
+    /// przerwanie, czas stoi i segment trzeba wykonać rozkaz po rozkazie.
+    pub fn window<M: AtariMem>(&mut self, n: u32, mem: &M) -> bool {
+        self.stats.windows += 1;
+        if self.cpu_cycles_to_event(n + MARGIN + 1, false, mem) <= n + MARGIN {
+            self.stats.precise += 1;
+            return true;
+        }
+        self.advance(n, mem);
+        false
+    }
+
+    /// Pętla czekania o okresie `p` cykli: przewija czas o całe obroty, dopóki
+    /// nie zbliży się przerwanie albo koniec klatki.
+    pub fn idle<M: AtariMem>(&mut self, p: u32, mem: &M) {
+        self.stats.idle_calls += 1;
+        let fresh = self.idle_mark == (true, self.ints_taken);
+        self.idle_mark = (true, self.ints_taken);
+        if p == 0 || !fresh {
+            return;
+        }
+        let e = self.cpu_cycles_to_event(40_000, true, mem);
+        let mut used = 0;
+        while used + 2 * p + MARGIN < e {
+            self.advance(p, mem);
+            used += p;
+            self.stats.idle_skipped += 1;
+        }
+    }
+
+    /// Czy adres Maszyny należy do karty (gdy jest włączona)?
+    #[inline]
+    pub fn decodes(&self, addr: u16) -> bool {
+        self.enabled && ((SRAM_BASE..=0xFEFF).contains(&addr) || (0xFF80..=0xFFEF).contains(&addr))
+    }
+
+    /// Adres Atari rejestru układu spod adresu Maszyny `$FFA0-$FFE3`.
+    fn atari_addr(off: u16) -> Option<u16> {
+        match off {
+            0x20..=0x3F => Some(0xD000 + off - 0x20),
+            0x40..=0x4F => Some(0xD200 + off - 0x40),
+            0x50..=0x5F => Some(0xD400 + off - 0x50),
+            0x60..=0x63 => Some(0xD300 + off - 0x60),
+            _ => None,
+        }
+    }
+
+    /// Odczyt z przestrzeni Maszyny (`$FC00-$FEFF`, `$FF80-$FFEF`).
+    pub fn read<M: AtariMem>(&mut self, addr: u16, mem: &M) -> u8 {
+        if addr < 0xFE00 {
+            return self.sram[(addr - SRAM_BASE) as usize];
+        }
+        if addr < 0xFF00 {
+            if self.serve_left > 0 {
+                let b = self.serve[2 - self.serve_left as usize];
+                self.serve_left -= 1;
+                return b;
+            }
+            let off = (addr & 0xFF) as u32;
+            return match off {
+                0x00..=0x7F => {
+                    if self.window(off, mem) {
+                        self.serve = self.precise_vec.to_be_bytes();
+                        self.serve_left = 2;
+                        OP_JMP
+                    } else {
+                        OP_RTS
+                    }
+                }
+                0x80..=0xBF => {
+                    self.idle(off & 0x1F, mem);
+                    OP_RTS
+                }
+                0xC0..=0xDF => {
+                    self.stats.steps += 1;
+                    self.advance(off - 0xC0, mem);
+                    OP_RTS
+                }
+                _ => {
+                    self.stats.steps += 1;
+                    self.advance(off - 0xE0, mem);
+                    self.poll_interrupt()
+                }
+            };
+        }
+        let off = addr - 0xFF80;
+        if let Some(a) = Self::atari_addr(off) {
+            self.advance(0, mem);
+            return self.cpu_read(a);
+        }
+        match off {
+            0x08 => self.display as u8,
+            0x18..=0x1B => (self.cycles as u32).to_be_bytes()[(off - 0x18) as usize],
+            0x1C..=0x1F => (self.frames_done as u32).to_be_bytes()[(off - 0x1C) as usize],
+            _ => 0xFF,
+        }
+    }
+
+    /// Zapis z przestrzeni Maszyny.
+    pub fn write<M: AtariMem>(&mut self, addr: u16, val: u8, mem: &M) {
+        if addr < 0xFE00 {
+            self.sram[(addr - SRAM_BASE) as usize] = val;
+            return;
+        }
+        if addr < 0xFF00 {
+            return;
+        }
+        let off = addr - 0xFF80;
+        if let Some(a) = Self::atari_addr(off) {
+            self.advance(0, mem);
+            self.cpu_write(a, val);
+            return;
+        }
+        match off {
+            0x08 => self.display = val & 1 != 0,
+            0x09 => self.i_flag = val & 1 != 0,
+            0x0A => self.precise_vec = (self.precise_vec & 0x00FF) | ((val as u16) << 8),
+            0x0B => self.precise_vec = (self.precise_vec & 0xFF00) | val as u16,
+            0x0C => {
+                if val != 0 {
+                    self.advance(1, mem);
+                }
+            }
+            0x0E => {
+                if val == 0xA5 {
+                    self.power_on();
+                }
+            }
+            0x10..=0x13 => self.mem_pages[(off - 0x10) as usize] = val,
+            _ => {}
+        }
+    }
+
+    /// Reset Maszyny wyłącza kartę.
+    pub fn reset(&mut self) {
+        self.enabled = false;
+        self.display = false;
+        self.serve_left = 0;
+    }
+
+    /// Położenie bajtu pamięci Atari w fizycznym RAM Maszyny (strony 16 KB:
+    /// `$0000`, `$4000`, `$8000`, `$C000` – ta ostatnia z systemem operacyjnym).
+    pub fn phys(pages: [u8; 4], a: u16) -> usize {
+        pages[(a >> 14) as usize] as usize * 0x4000 + (a as usize & 0x3FFF)
     }
 }
 

@@ -29,3 +29,18 @@ pub fn rom() -> &'static [u8] {
         rom
     })
 }
+
+/// Procedury systemu wywoływane przez wektory w RAM (`VDSLST`...`CDTMA2`):
+/// punkty wejścia dla tłumacza, który sam nie widzi skoków przez te wektory.
+pub fn entries() -> Vec<u16> {
+    static E: OnceLock<Vec<u16>> = OnceLock::new();
+    E.get_or_init(|| {
+        let img = assemble(SOURCE).unwrap_or_else(|e| panic!("os.asm: {e}"));
+        let t = img.sym("vectab") as usize;
+        let mut v: Vec<u16> = (0..21).map(|k| u16::from_le_bytes([img.mem[t + 2 * k], img.mem[t + 2 * k + 1]])).filter(|&a| a >= OS_BASE).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    })
+    .clone()
+}

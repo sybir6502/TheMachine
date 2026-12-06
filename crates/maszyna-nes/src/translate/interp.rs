@@ -54,7 +54,7 @@ fn rmw_load(op: &Op, s: &mut String) {
 /// RMW: zapis R_OP pod R_EA (zachowuje B).
 const RMW_STORE: &str = "        PSHS B\n        LDB R_OP\n        LDX R_EA\n        JSR MAPWR\n        PULS B\n";
 
-fn body(op: &Op) -> Option<String> {
+fn body(op: &Op, decimal: bool) -> Option<String> {
     use Mnem::*;
     let mut s = String::new();
     prologue(op, &mut s);
@@ -82,11 +82,23 @@ fn body(op: &Op) -> Option<String> {
         }
         Adc => {
             read(op, &mut s);
+            if decimal {
+                s.push_str("        TST R_D\n        BNE @D\n");
+            }
             s.push_str("        LDB R_CC\n        TFR B,CC\n        LDA R_A\n        ADCA ,X\n        TFR CC,B\n        STA R_A\n        JMP I_MALL\n");
+            if decimal {
+                s.push_str("@D      LDB R_CC\n        TFR B,CC\n        LDA R_A\n        LDB ,X\n        JSR RT_ADCD\n        TFR CC,B\n        STA R_A\n        JMP I_MALL\n");
+            }
         }
         Sbc => {
             read(op, &mut s);
+            if decimal {
+                s.push_str("        TST R_D\n        BNE @D\n");
+            }
             s.push_str("        LDB R_CC\n        EORB #1\n        TFR B,CC\n        LDA R_A\n        SBCA ,X\n        TFR CC,B\n        EORB #1\n        STA R_A\n        JMP I_MALL\n");
+            if decimal {
+                s.push_str("@D      LDB R_CC\n        EORB #1\n        TFR B,CC\n        LDA R_A\n        LDB ,X\n        JSR RT_SBCD\n        TFR CC,B\n        EORB #1\n        STA R_A\n        JMP I_MALL\n");
+            }
         }
         And | Ora | Eor => {
             read(op, &mut s);
@@ -274,12 +286,13 @@ fn body(op: &Op) -> Option<String> {
 }
 
 /// Kod interpretera: procedury rozkazów i tablice długości, cykli i adresów.
-pub fn generate() -> String {
+/// `decimal`: ADC/SBC sprawdzają znacznik D (tryb dziesiętny, Atari).
+pub fn generate(decimal: bool) -> String {
     let mut out = String::new();
     let mut names: Vec<String> = Vec::with_capacity(256);
     let mut seen: HashMap<String, String> = HashMap::new();
     for (code, op) in table().iter().enumerate() {
-        match body(op) {
+        match body(op, decimal) {
             None => names.push("I_KIL".into()),
             Some(b) => {
                 if let Some(n) = seen.get(&b) {

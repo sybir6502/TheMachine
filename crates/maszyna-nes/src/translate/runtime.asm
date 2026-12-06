@@ -65,6 +65,12 @@ MMU3    EQU $FF0B
 R_LKO   EQU {RB}+$38
 R_SET   EQU {RB}+$3A
 R_N     EQU {RB}+$3C
+R_DA    EQU {RB}+$40               ; tryb dziesiętny: A, operand, C, znaczniki, pomocnicze
+R_DM    EQU {RB}+$41
+R_DC    EQU {RB}+$42
+R_DF    EQU {RB}+$43
+R_DT    EQU {RB}+$44
+R_DS    EQU {RB}+$45
 
         ORG {RTBASE}
 
@@ -354,6 +360,123 @@ RT_SED  PSHS CC,B
         PULS CC,B,PC
 RT_CLD  PSHS CC
         CLR R_D
+        PULS CC,PC
+
+;  ADC w trybie dziesiętnym (NMOS 6502): A = akumulator, B = operand, C = przeniesienie.
+;  Wynik w A; Z z sumy binarnej, N i V z wyniku pośredniego, C dziesiętne.
+RT_ADCD PSHS CC
+        STA R_DA
+        STB R_DM
+        LDB ,S
+        ANDB #1
+        STB R_DC
+        LDB ,S
+        ANDB #$F0
+        STB R_DF
+        ADDA R_DM
+        ADDA R_DC
+        BNE ADC1
+        LDB R_DF
+        ORB #4
+        STB R_DF
+ADC1    LDA R_DA
+        ANDA #$0F
+        STA R_DT
+        LDA R_DM
+        ANDA #$0F
+        ADDA R_DT
+        ADDA R_DC
+        CMPA #9
+        BLS ADC2
+        ADDA #6
+        ANDA #$0F
+        ADDA #$10
+ADC2    STA R_DT
+        CLRA
+        LDB R_DA
+        ANDB #$F0
+        STD R_DS
+        LDB R_DM
+        ANDB #$F0
+        ADDD R_DS
+        STD R_DS
+        LDB R_DT
+        CLRA
+        ADDD R_DS
+        STD R_DS
+        BITB #$80
+        BEQ ADC3
+        LDA R_DF
+        ORA #8
+        STA R_DF
+ADC3    LDA R_DA
+        EORA R_DM
+        COMA
+        STA R_DT
+        LDA R_DA
+        EORA R_DS+1
+        ANDA R_DT
+        BPL ADC4
+        LDA R_DF
+        ORA #2
+        STA R_DF
+ADC4    LDD R_DS
+        CMPD #$00A0
+        BLO ADC5
+        ADDD #$0060
+ADC5    CMPD #$0100
+        BLO ADC6
+        PSHS A
+        LDA R_DF
+        ORA #1
+        STA R_DF
+        PULS A
+ADC6    TFR B,A
+        LDB R_DF
+        STB ,S
+        PULS CC,PC
+
+;  SBC w trybie dziesiętnym (NMOS 6502): A, B = operand, C = pożyczka (jak SBCA 6809).
+;  Znaczniki jak przy odejmowaniu binarnym, wynik w A poprawiony dziesiętnie.
+RT_SBCD PSHS CC
+        STA R_DA
+        STB R_DM
+        LDB ,S
+        ANDB #1
+        STB R_DC
+        LDB ,S
+        TFR B,CC
+        SBCA R_DM
+        TFR CC,B
+        STB ,S
+        LDA R_DA
+        ANDA #$0F
+        LDB R_DM
+        ANDB #$0F
+        STB R_DT
+        SUBA R_DT
+        SUBA R_DC
+        BPL SBD1
+        SUBA #6
+        ANDA #$0F
+        SUBA #$10
+SBD1    TFR A,B
+        SEX
+        STD R_DS
+        CLRA
+        LDB R_DA
+        ANDB #$F0
+        ADDD R_DS
+        STD R_DS
+        CLRA
+        LDB R_DM
+        ANDB #$F0
+        PSHS D
+        LDD R_DS
+        SUBD ,S++
+        BPL SBD2
+        SUBD #$0060
+SBD2    TFR B,A
         PULS CC,PC
 
 ;  ARR (nieudokumentowany): B = argument; A = (A & arg) >> 1 | C << 7
@@ -749,8 +872,7 @@ IL1     STX R_FP
 ;  rozkaz przy końcu strony: 3 bajty po jednym do R_IBUF
 IL_SLOW LDY #R_IBUF
 ILS1    PSHS X
-        JSR MAPCODE
-        LDB ,X
+        JSR CODEB
         STB ,Y+
         PULS X
         LEAX 1,X
@@ -767,13 +889,10 @@ MAPCODE PSHS D
         ABX
         LDA ,X
         CMPA #$FF
-        BEQ MCO_E
+        LBEQ MCO_E
         LDB R_EA+1
         TFR D,X
         PULS D,PC
-MCO_E   LDA #$ED                ; kod w obszarze urządzeń
-        STA EXITREG
-MCO1    BRA MCO1
 
 ;  Koniec rozkazu: zgłoś cykle, przyjmij przerwanie
 I_DONE  LDB R_CYC
@@ -798,15 +917,13 @@ I_INT1  STX R_T1
         STB R_I
         LDB #1
         STB NIFL
-        LDX R_T1
-        JSR MAPRD
-        LDB ,X
+        LDX R_T1                ; wektor (bez synchronizacji czasu: ROM)
+        JSR CODEB
         STB R_PC+1
         LDX R_T1
         LEAX 1,X
-        JSR MAPRD
-        LDA ,X
-        STA R_PC
+        JSR CODEB
+        STB R_PC
         TST TSTEP+7             ; sekwencja przerwania: 7 cykli
         JMP I_LOOP              ; pierwszy rozkaz obsługi zanim 6502 znów sprawdzi przerwania
 

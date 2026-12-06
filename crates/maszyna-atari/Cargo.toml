@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 maszyna-core = { path = "../maszyna-core", features = ["atari"] }
 maszyna-nes = { path = "../maszyna-nes" }
+
+[dev-dependencies]
+maszyna-asm = { path = "../maszyna-asm" }

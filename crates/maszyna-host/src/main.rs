@@ -286,6 +286,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     if player.is_some() || wav.is_some() {
         m.sys.sound.set_sample_rate(SAMPLE_RATE);
         m.sys.nes.apu.set_sample_rate(SAMPLE_RATE);
+        m.sys.atari.pokey.set_sample_rate(SAMPLE_RATE);
     }
     // gra NES: czas płynie według zegara NES (1 789 773 Hz) karty
     let mut nes_clock: Option<(Instant, u64)> = None;
@@ -305,10 +306,15 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             if p != m.sys.nes.pads[0] {
                 m.sys.nes.pads_next = Some([p, 0]);
             }
+            // karta Atari: strzałki = joystick, X/Z/spacja = przycisk, Enter = START, Shift/Tab = SELECT
+            let c = atari_controls(p, m.sys.keys & 16 != 0);
+            if c != m.sys.atari.controls {
+                m.sys.atari.controls_next = Some(c);
+            }
         }
-        // przerwanie (Ctrl+B) nie w czasie gry NES: ROM wyłączony, kod gry nie używa
+        // przerwanie (Ctrl+B) nie w czasie gry NES/Atari: ROM wyłączony, kod gry nie używa
         // przerwań 6809, więc NMI skoczyłoby pod przypadkowy wektor w RAM
-        if brk.swap(false, std::sync::atomic::Ordering::SeqCst) && !m.sys.nes.enabled {
+        if brk.swap(false, std::sync::atomic::Ordering::SeqCst) && !m.sys.nes.enabled && !m.sys.atari.enabled {
             m.cpu.nmi();
         }
         let r = if trace { run_traced(&mut m, slice) } else { m.run(slice) };
@@ -320,7 +326,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         }
         // przy włączonej karcie NES dźwięk daje APU (czas NES); próbki AY są wtedy pomijane,
         // bo 6809 może pracować szybciej niż w czasie rzeczywistym
-        let nes_sound = m.sys.nes.enabled;
+        let nes_sound = m.sys.nes.enabled || m.sys.atari.enabled;
         loop {
             let n = m.sys.sound.read_samples(&mut samples);
             if n == 0 {
@@ -337,7 +343,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             }
         }
         loop {
-            let n = m.sys.nes.apu.read_samples(&mut samples);
+            let mut n = m.sys.nes.apu.read_samples(&mut samples);
+            if n == 0 {
+                n = m.sys.atari.pokey.read_samples(&mut samples);
+            }
             if n == 0 {
                 break;
             }
@@ -354,9 +363,11 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         }
         if let Some(w) = window.as_mut() {
             // obraz NES: każda gotowa klatka (60,1 Hz); inaczej co 20 ms
-            let frame_ready = m.sys.nes.enabled && m.sys.nes.ppu.frames_done != nes_frame;
-            if frame_ready || (!m.sys.nes.enabled && last_frame.elapsed() >= Duration::from_millis(20)) {
-                nes_frame = m.sys.nes.ppu.frames_done;
+            let card = m.sys.nes.enabled || m.sys.atari.enabled;
+            let frames = m.sys.nes.ppu.frames_done + m.sys.atari.frames_done;
+            let frame_ready = card && frames != nes_frame;
+            if frame_ready || (!card && last_frame.elapsed() >= Duration::from_millis(20)) {
+                nes_frame = frames;
                 w.update(&m.sys);
                 last_frame = Instant::now();
             }
@@ -371,9 +382,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         if m.sys.terminal.host.eof && last_activity.elapsed() > Duration::from_secs(1) {
             break StopReason::Exit(0);
         }
-        let nes_on = m.sys.nes.enabled;
+        let nes_on = m.sys.nes.enabled || m.sys.atari.enabled;
         if nes_on {
-            let c = m.sys.nes.cycles;
+            // oba układy liczą czas w cyklach 6502 po 1,79 MHz
+            let c = if m.sys.nes.enabled { m.sys.nes.cycles } else { m.sys.atari.cycles };
             let (t0, c0) = match nes_clock {
                 Some((t0, c0)) if c >= c0 => (t0, c0),
                 _ => *nes_clock.insert((Instant::now(), c)),
@@ -423,6 +435,17 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
 }
 
+/// Stan joysticka Atari z pada okna (bity jak NES) i spacji.
+fn atari_controls(pad: u8, space: bool) -> maszyna_core::devices::atari::Controls {
+    let bit = |b: u8, n: u8| (pad & b != 0) as u8 * n;
+    maszyna_core::devices::atari::Controls {
+        sticks: bit(0x10, 1) | bit(0x20, 2) | bit(0x40, 4) | bit(0x80, 8),
+        trig: (pad & 3 != 0 || space) as u8,
+        consol: bit(0x08, 1) | bit(0x04, 2),
+        key: None,
+    }
+}
+
 fn fmt_regs(r: &maszyna_core::Registers) -> String {
     format!(
         "PC={:04X} A={:02X} B={:02X} X={:04X} Y={:04X} U={:04X} S={:04X} DP={:02X} CC={:02X}",
@@ -436,7 +459,7 @@ fn run_traced<T: maszyna_core::Terminal, D: Storage>(m: &mut Machine<T, D>, cycl
     while m.cpu.cycles < target {
         let pc = m.cpu.r.pc;
         // odczyt portów karty NES przesuwa czas gry – tych bajtów nie czytamy
-        let card = m.sys.nes.enabled;
+        let card = m.sys.nes.enabled || m.sys.atari.enabled;
         let bytes: Vec<String> = (0..4)
             .map(|i| pc.wrapping_add(i))
             .map(|a| if card && a >= 0xFE00 { "--".into() } else { format!("{:02X}", m.sys.read(a)) })

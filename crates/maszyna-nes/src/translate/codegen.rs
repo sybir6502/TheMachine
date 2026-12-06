@@ -85,6 +85,10 @@ pub struct Gen<'a> {
     revs: Vec<RevEntry>,
     cinv: bool,
     nz: NzFrom,
+    /// Znacznik D znany statycznie w bloku (`None` – nieznany, sprawdzany w czasie działania).
+    dflag: Option<bool>,
+    /// Program może włączyć tryb dziesiętny (ma rozkaz SED, a platforma go obsługuje).
+    may_decimal: bool,
     pub stats: GenStats,
 }
 
@@ -156,6 +160,8 @@ impl<'a> Gen<'a> {
             revs: Vec::new(),
             cinv: false,
             nz: NzFrom::default(),
+            dflag: None,
+            may_decimal: prog.target.decimal() && prog.insns.values().any(|i| i.op.mnem == crate::opcodes::Mnem::Sed),
             stats: GenStats::default(),
         }
     }
@@ -424,6 +430,7 @@ impl<'a> Gen<'a> {
         self.lines.clear();
         self.revs.clear();
         self.cinv = false;
+        self.dflag = None;
         self.nz = NzFrom::default();
         self.stats.blocks += 1;
         let insns = self.prog.block(start);
@@ -711,7 +718,27 @@ impl<'a> Gen<'a> {
                     Sbc => "SBCA",
                     _ => "CMPA",
                 };
-                self.i(format!("{mn} {}", op.text()), op.size());
+                let decimal = matches!(m, Adc | Sbc) && self.may_decimal && self.dflag != Some(false);
+                if decimal {
+                    // tryb dziesiętny (NMOS): biblioteka RT_ADCD/RT_SBCD, A + operand w B
+                    let f = if m == Adc { "RT_ADCD" } else { "RT_SBCD" };
+                    let ldb = format!("LDB {}", op.text());
+                    if self.dflag == Some(true) {
+                        self.i(ldb, op.size());
+                        self.i(format!("JSR {f}"), 3);
+                    } else {
+                        let (dl, el) = (self.local(), self.local());
+                        self.i(format!("TST >${:04X}", self.r(9)), 3);
+                        self.i(format!("BNE {dl}"), 2);
+                        self.i(format!("{mn} {}", op.text()), op.size());
+                        self.i(format!("BRA {el}"), 2);
+                        self.lines.push(Line { text: format!("{dl}      {ldb}"), size: op.size(), xfer: None });
+                        self.i(format!("JSR {f}"), 3);
+                        self.label(&el);
+                    }
+                } else {
+                    self.i(format!("{mn} {}", op.text()), op.size());
+                }
                 // 6809: LD/AND/OR/EOR/CMP zmieniają V (6502 – nie)
                 self.guard_end(g0);
                 if matches!(m, Adc | Sbc) {
@@ -722,13 +749,14 @@ impl<'a> Gen<'a> {
                         self.cinv = true;
                         self.nz = NzFrom::default();
                     }
+                    // w trybie dziesiętnym N i Z nie wynikają z A (NMOS: z sumy binarnej)
                     Sbc => {
                         self.cinv = true;
-                        self.nz = NzFrom { a: true, ..Default::default() };
+                        self.nz = NzFrom { a: !decimal, ..Default::default() };
                     }
                     Adc => {
                         self.cinv = false;
-                        self.nz = NzFrom { a: true, ..Default::default() };
+                        self.nz = NzFrom { a: !decimal, ..Default::default() };
                     }
                     _ => self.nz = NzFrom { a: true, ..Default::default() },
                 }
@@ -984,6 +1012,7 @@ impl<'a> Gen<'a> {
             }
             Plp => {
                 self.i("JSR RT_PLP", 3);
+                self.dflag = None;
                 self.cinv = false;
                 self.nz = NzFrom::default();
             }
@@ -1005,8 +1034,14 @@ impl<'a> Gen<'a> {
             }
             Sei => self.i("JSR RT_SEI", 3),
             Cli => self.i("JSR RT_CLI", 3),
-            Sed => self.i("JSR RT_SED", 3),
-            Cld => self.i("JSR RT_CLD", 3),
+            Sed => {
+                self.i("JSR RT_SED", 3);
+                self.dflag = Some(true);
+            }
+            Cld => {
+                self.i("JSR RT_CLD", 3);
+                self.dflag = Some(false);
+            }
             Nop => {
                 // nieudokumentowane NOP z operandem czytają pamięć (kara za stronę,
                 // odczyt rejestru urządzenia ze skutkami ubocznymi)

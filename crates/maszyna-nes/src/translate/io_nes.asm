@@ -42,3 +42,13 @@ IOWR_P  ANDB #7
         STB ,X
 IOW_X   PULS D,X,PC
 
+
+;  Kod w obszarze urządzeń: zatrzymanie
+MCO_E   LDA #$ED
+        STA EXITREG
+MCO1    BRA MCO1
+
+;  CODEB: X = adres NES kodu -> B = bajt
+CODEB   JSR MAPCODE
+        LDB ,X
+        RTS

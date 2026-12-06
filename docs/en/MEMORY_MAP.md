@@ -69,6 +69,7 @@ Rules followed by the monitor and the sample programs:
 | `$FF00-$FF7F` | **device registers** – always; they hide ROM and RAM |
 | `$FF80-$FFFF` | ROM (including the interrupt vectors `$FFF0-$FFFF`) when the ROM is enabled |
 | `$FE00-$FEFF`, `$FF80-$FFBF` | **NES card** when `SYSCTL` b1 = 1 (hides ROM and RAM; see [NES.md](NES.md)) |
+| `$FC00-$FEFF`, `$FF80-$FFEF` | **Atari card** when `SYSCTL` b2 = 1 (hides ROM and RAM; see [ATARI.md](ATARI.md#the-card-in-the-machines-address-space)) |
 
 Writes to ROM addresses go to the RAM underneath. With the ROM switched off
 (`SYSCTL` = 0) the whole `$E000-$FFFF` area except I/O is RAM, and the program must
@@ -156,7 +157,7 @@ Unused addresses in this area read as `$FF`; writes to them have no effect.
 
 | address | R/W | name | meaning |
 |---|---|---|---|
-| `$FF00` | R/W | SYSCTL | b0 = ROM enabled, b1 = NES card visible (`$FE00-$FEFF`, `$FF80-$FFBF`) |
+| `$FF00` | R/W | SYSCTL | b0 = ROM enabled, b1 = NES card visible (`$FE00-$FEFF`, `$FF80-$FFBF`), b2 = Atari card visible (`$FC00-$FEFF`, `$FF80-$FFEF`) |
 | `$FF01` | W | EXIT | stop the emulator with exit code = value written |
 | `$FF02` | R | ID | `'M'` – machine identifier |
 | `$FF03` | R | PAGES | number of 16 KB RAM pages (0 = 256) |
@@ -274,6 +275,8 @@ $FF2C-$FF2F  free
 
 with SYSCTL b1 = 1: $FE00-$FEFF NES card timing port, $FF80-$FFBF NES card registers
 (PPU, control, APU and pads) – see NES.md
+with SYSCTL b2 = 1: $FC00-$FDFF Atari card memory, $FE00-$FEFF its timing port,
+$FF80-$FFEF Atari card registers (control, GTIA, POKEY, ANTIC, PIA) – see ATARI.md
 ```
 
 ## 7. Image memory (page 4)

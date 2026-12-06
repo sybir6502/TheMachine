@@ -12,6 +12,15 @@ pub struct AtariBus {
     pub cart: Option<Cart>,
     pub os: &'static [u8],
     pub card: Box<AtariCard>,
+    /// Stan w chwilach przyjęcia NMI (gdy włączone).
+    pub snaps: Option<Vec<crate::compare::Snap>>,
+    /// Wykonane adresy rozkazów (śledzenie pokrycia kodu).
+    pub executed: Option<Box<[bool; 0x10000]>>,
+    /// Cele skoków dynamicznych (RTS, RTI, JMP (ind)).
+    pub dynamic: std::collections::BTreeSet<u16>,
+    /// Rozkazy, które sięgały do rejestrów układów (przy śledzeniu).
+    pub io_pcs: std::collections::BTreeSet<u16>,
+    cur_pc: u16,
 }
 
 /// Pamięć Atari widziana przez procesor i DMA (bez rejestrów układów).
@@ -36,6 +45,9 @@ impl AtariBus {
 impl CpuBus for AtariBus {
     fn read(&mut self, addr: u16) -> u8 {
         if AtariCard::is_io(addr) {
+            if self.executed.is_some() {
+                self.io_pcs.insert(self.cur_pc);
+            }
             self.card.cpu_read(addr)
         } else {
             self.mem(addr)
@@ -44,6 +56,9 @@ impl CpuBus for AtariBus {
 
     fn write(&mut self, addr: u16, val: u8) {
         if AtariCard::is_io(addr) {
+            if self.executed.is_some() {
+                self.io_pcs.insert(self.cur_pc);
+            }
             self.card.cpu_write(addr, val);
         } else if addr < 0xC000 && self.cart.as_ref().and_then(|c| c.get(addr)).is_none() {
             self.ram[addr as usize] = val;
@@ -67,6 +82,29 @@ impl CpuBus for AtariBus {
     fn set_i(&mut self, i: bool) {
         self.card.i_flag = i;
     }
+
+    fn on_exec(&mut self, pc: u16) {
+        self.cur_pc = pc;
+        if let Some(e) = self.executed.as_mut() {
+            e[pc as usize] = true;
+        }
+    }
+
+    fn on_dynamic(&mut self, _from: u16, to: u16) {
+        if self.executed.is_some() {
+            self.dynamic.insert(to);
+        }
+    }
+
+    fn on_nmi(&mut self, r: &maszyna_nes::cpu::Regs) {
+        if self.snaps.is_none() {
+            return;
+        }
+        let snap = crate::compare::Snap::new(self.card.cycles, r.pc, r.a, r.x, r.y, r.s, |a| self.mem(a), self.card.pokey.checksum);
+        if let Some(s) = self.snaps.as_mut() {
+            s.push(snap);
+        }
+    }
 }
 
 pub struct RefAtari {
@@ -83,7 +121,7 @@ impl RefAtari {
         let mut card = Box::new(AtariCard::new());
         card.pokey.set_sample_rate(rate);
         card.power_on();
-        let bus = AtariBus { ram: vec![0; 0x10000], cart, os: os::rom(), card };
+        let bus = AtariBus { ram: vec![0; 0x10000], cart, os: os::rom(), card, snaps: None, executed: None, dynamic: Default::default(), io_pcs: Default::default(), cur_pc: 0 };
         let mut cpu = Cpu::new();
         cpu.decimal = true;
         let mut a = RefAtari { cpu, bus };
@@ -113,5 +151,26 @@ impl RefAtari {
     pub fn frame_rgb(&self, out: &mut Vec<u32>) {
         out.clear();
         out.extend(self.bus.card.frame.iter().map(|&c| maszyna_core::devices::atari::palette::rgb(c)));
+    }
+}
+
+/// Przebieg wzorcowy zbierający wskazówki dla tłumacza: wykonane rozkazy
+/// cele skoków dynamicznych w ROM (kartridż, system) i rozkazy sięgające do układów.
+pub fn trace_hints(cart: Option<Cart>, frames: usize, input: &crate::compare::Input) -> maszyna_nes::translate::Options {
+    let mut at = RefAtari::new(cart);
+    at.bus.executed = Some(Box::new([false; 0x10000]));
+    input.apply(&mut at.bus.card);
+    for _ in 0..frames {
+        if !at.run_frame() {
+            break;
+        }
+        input.apply(&mut at.bus.card);
+    }
+    let rom = |a: u16| a >= 0xD800 || at.bus.cart.as_ref().is_some_and(|c| c.get(a).is_some());
+    let executed = at.bus.executed.as_ref().unwrap();
+    maszyna_nes::translate::Options {
+        entries: at.bus.dynamic.iter().copied().filter(|&a| rom(a)).collect(),
+        executed: (0..=0xFFFFu32).map(|a| a as u16).filter(|&a| executed[a as usize] && rom(a)).collect(),
+        io_sites: at.bus.io_pcs.iter().copied().filter(|&a| rom(a)).collect(),
     }
 }
