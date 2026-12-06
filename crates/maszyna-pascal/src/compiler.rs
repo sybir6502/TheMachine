@@ -18,6 +18,12 @@ pub const T_STR: TypeId = 4;
 pub const T_NIL: TypeId = 5;
 pub const T_PTR: TypeId = 6;
 pub const T_SETANY: TypeId = 7;
+pub const T_TEXT: TypeId = 8;
+/// Plik bez typu (`file`).
+pub const T_FILE: TypeId = 9;
+/// Rozmiar zmiennej plikowej (FileRec w rt/files.asm) i pliku tekstowego (z linią).
+pub const FILEREC: i32 = 180;
+pub const TEXTREC: i32 = 180 + 259;
 /// Cel wskaźnika bez typu (`pointer`).
 pub const UNTYPED: TypeId = usize::MAX;
 
@@ -35,6 +41,17 @@ pub enum TK {
     Ptr(TypeId),
     Set(TypeId),
     Nil,
+    /// `file` (None) albo `file of T`.
+    File(Option<TypeId>),
+    Text,
+}
+
+/// Rodzaj pliku.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileKind {
+    Text,
+    Untyped,
+    Typed(TypeId),
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +73,7 @@ pub enum Class {
     Array,
     Record,
     Nil,
+    File,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +147,27 @@ pub enum Bi {
     MemW,
     Addr,
     Ptr,
+    // pliki
+    Assign,
+    Reset,
+    Rewrite,
+    Append,
+    Close,
+    Erase,
+    Rename,
+    Seek,
+    LongSeek,
+    BlockRead,
+    BlockWrite,
+    Flush,
+    Eof,
+    FileSize,
+    FilePos,
+    IOResult,
+    GetDate,
+    GetTime,
+    SetDate,
+    SetTime,
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +242,8 @@ pub struct Compiler {
     settypes: HashMap<TypeId, TypeId>,
     /// Wskaźniki na typy zdefiniowane dalej w sekcji TYPE.
     pending_ptr: Vec<(TypeId, String, Pos)>,
+    /// Program używa plików (dołączana jest część biblioteki rt/files.asm).
+    pub uses_files: bool,
 }
 
 pub fn is_kw(s: &str) -> bool {
@@ -225,6 +266,8 @@ impl Compiler {
                 t(TK::Nil, 2),
                 t(TK::Ptr(UNTYPED), 2),
                 t(TK::Set(T_INT), 32),
+                t(TK::Text, TEXTREC),
+                t(TK::File(None), FILEREC),
             ],
             scopes: vec![],
             procs: vec![],
@@ -237,9 +280,10 @@ impl Compiler {
             setpool: HashMap::new(),
             settypes: HashMap::new(),
             pending_ptr: vec![],
+            uses_files: false,
         };
         let mut g = HashMap::new();
-        for (n, ty) in [("INTEGER", T_INT), ("BYTE", T_BYTE), ("CHAR", T_CHAR), ("BOOLEAN", T_BOOL), ("POINTER", T_PTR)] {
+        for (n, ty) in [("INTEGER", T_INT), ("BYTE", T_BYTE), ("CHAR", T_CHAR), ("BOOLEAN", T_BOOL), ("POINTER", T_PTR), ("TEXT", T_TEXT)] {
             g.insert(n.to_string(), Sym::Type(ty));
         }
         g.insert("TRUE".into(), Sym::Const(1, T_BOOL));
@@ -300,6 +344,26 @@ impl Compiler {
             ("MEMW", MemW),
             ("ADDR", Addr),
             ("PTR", Ptr),
+            ("ASSIGN", Assign),
+            ("RESET", Reset),
+            ("REWRITE", Rewrite),
+            ("APPEND", Append),
+            ("CLOSE", Close),
+            ("ERASE", Erase),
+            ("RENAME", Rename),
+            ("SEEK", Seek),
+            ("LONGSEEK", LongSeek),
+            ("BLOCKREAD", BlockRead),
+            ("BLOCKWRITE", BlockWrite),
+            ("FLUSH", Flush),
+            ("EOF", Eof),
+            ("FILESIZE", FileSize),
+            ("FILEPOS", FilePos),
+            ("IORESULT", IOResult),
+            ("GETDATE", GetDate),
+            ("GETTIME", GetTime),
+            ("SETDATE", SetDate),
+            ("SETTIME", SetTime),
         ] {
             g.insert(n.to_string(), Sym::Builtin(b));
         }
@@ -434,7 +498,27 @@ impl Compiler {
             TK::Array { .. } => Class::Array,
             TK::Record(_) => Class::Record,
             TK::Nil => Class::Nil,
+            TK::File(_) | TK::Text => Class::File,
             TK::Sub { .. } => unreachable!(),
+        }
+    }
+
+    pub fn file_kind(&self, t: TypeId) -> Option<FileKind> {
+        match self.types[t].k {
+            TK::Text => Some(FileKind::Text),
+            TK::File(None) => Some(FileKind::Untyped),
+            TK::File(Some(e)) => Some(FileKind::Typed(e)),
+            _ => None,
+        }
+    }
+
+    /// Czy typ zawiera plik (takich wartości nie wolno kopiować).
+    pub fn has_file(&self, t: TypeId) -> bool {
+        match &self.types[t].k {
+            TK::File(_) | TK::Text => true,
+            TK::Array { elem, .. } => self.has_file(*elem),
+            TK::Record(f) => f.iter().any(|(_, ft, _)| self.has_file(*ft)),
+            _ => false,
         }
     }
 
@@ -496,6 +580,9 @@ impl Compiler {
             TK::Ptr(x) => format!("^{}", self.type_name(*x)),
             TK::Set(_) => "set".into(),
             TK::Nil => "nil".into(),
+            TK::Text => "text".into(),
+            TK::File(None) => "file".into(),
+            TK::File(Some(e)) => format!("file of {}", self.type_name(*e)),
         }
     }
 
@@ -638,8 +725,16 @@ impl Compiler {
             }
             return Ok(self.set_of(et));
         }
-        if self.is_kw("FILE") {
-            return self.err("pliki (file, text) nie są jeszcze obsługiwane");
+        if self.accept_kw("FILE") {
+            if !self.accept_kw("OF") {
+                return Ok(T_FILE);
+            }
+            let p = self.pos();
+            let et = self.type_decl()?;
+            if self.has_file(et) {
+                return Err(self.error_at(p, "plik plików nie jest dozwolony"));
+            }
+            return Ok(self.add_type(TK::File(Some(et)), FILEREC));
         }
         // nazwa typu albo przedział
         if let Tok::Ident(n) = self.tok().clone() {
@@ -684,6 +779,9 @@ impl Compiler {
     fn param_type(&mut self) -> R<TypeId> {
         if self.accept_kw("STRING") {
             return Ok(T_STR);
+        }
+        if self.accept_kw("FILE") {
+            return Ok(T_FILE);
         }
         let p = self.pos();
         let n = self.ident()?;
@@ -851,6 +949,12 @@ impl Compiler {
 
         let mut asm = String::from("        ORG $1000\n");
         asm.push_str(crate::RUNTIME);
+        if self.uses_files {
+            asm.push_str(crate::RUNTIME_FILES);
+        } else {
+            // bez plików: ROUTF i RINF zawsze 0, te etykiety nie są używane
+            asm.push_str("RWRF    EQU RHALT\nRFETF   EQU RHALT\nFFEOF   EQU 48\n");
+        }
         asm.push_str("\n; ===== program =====\n");
         asm.push_str(&self.out);
         asm.push_str("\n; ===== stale =====\n");
@@ -1126,7 +1230,11 @@ impl Compiler {
                     }
                 }
                 self.expect_sym(":")?;
+                let tp = self.pos();
                 let t = self.param_type()?;
+                if !var && self.has_file(t) {
+                    return Err(self.error_at(tp, "plik można przekazać tylko jako parametr var"));
+                }
                 for n in names {
                     params.push(Param { name: n, ty: t, var });
                 }
@@ -1505,11 +1613,10 @@ impl Compiler {
                         let e = self.expr_of(t)?;
                         return self.gen_assign(&d, &e);
                     }
-                    if pr.ret.is_some() {
-                        return Err(self.error_at(p, "wynik funkcji trzeba gdzieś użyć (przypisz go)"));
-                    }
+                    // funkcja wywołana jak procedura (jak w TP7): wynik jest pomijany
                     let args = self.call_args(&pr)?;
-                    self.gen_call(id, &args, None);
+                    let tmp = pr.ret.filter(|&t| self.is_str(t)).map(|_| self.alloc(256));
+                    self.gen_call(id, &args, tmp);
                     return Ok(());
                 }
                 Some(Sym::Builtin(Bi::Mem | Bi::MemW)) => {}
@@ -1631,11 +1738,32 @@ impl Compiler {
         use Bi::*;
         match b {
             Write | Writeln => {
+                let mut file = None;
                 if self.accept_sym("(") {
-                    loop {
-                        self.write_item()?;
-                        if !self.accept_sym(",") {
-                            break;
+                    file = self.try_file_arg()?;
+                    match file.as_ref().map(|d| (d, self.file_kind(d.ty).unwrap())) {
+                        Some((f, FileKind::Text)) => {
+                            let f = f.clone();
+                            self.io_begin(p);
+                            self.gen_addr(&f);
+                            self.emit("JSR RSETOUT");
+                        }
+                        Some((f, FileKind::Typed(et))) => {
+                            let f = f.clone();
+                            if b == Writeln {
+                                return Err(self.error_at(p, "writeln tylko dla plików tekstowych"));
+                            }
+                            return self.typed_io(&f, et, "RFWRIT", p);
+                        }
+                        Some(_) => return Err(self.error_at(p, "write: plik bez typu – użyj blockwrite")),
+                        None => {}
+                    }
+                    if file.is_none() || self.accept_sym(",") {
+                        loop {
+                            self.write_item()?;
+                            if !self.accept_sym(",") {
+                                break;
+                            }
                         }
                     }
                     self.expect_sym(")")?;
@@ -1643,9 +1771,36 @@ impl Compiler {
                 if b == Writeln {
                     self.emit("JSR RWRLN");
                 }
+                if file.is_some() {
+                    self.emit("JSR ROUTEND");
+                    self.io_end(p);
+                }
             }
             Read | Readln => {
+                let mut file = None;
                 if self.accept_sym("(") {
+                    file = self.try_file_arg()?;
+                    match file.as_ref().map(|d| (d, self.file_kind(d.ty).unwrap())) {
+                        Some((f, FileKind::Text)) => {
+                            let f = f.clone();
+                            self.io_begin(p);
+                            self.gen_addr(&f);
+                            self.emit("JSR RINSW");
+                        }
+                        Some((f, FileKind::Typed(et))) => {
+                            let f = f.clone();
+                            if b == Readln {
+                                return Err(self.error_at(p, "readln tylko dla plików tekstowych"));
+                            }
+                            return self.typed_io(&f, et, "RFREAD", p);
+                        }
+                        Some(_) => return Err(self.error_at(p, "read: plik bez typu – użyj blockread")),
+                        None => {}
+                    }
+                }
+                if file.is_some() && !self.accept_sym(",") {
+                    self.expect_sym(")")?;
+                } else if file.is_some() || self.toks[self.p - 1].tok == Tok::Sym("(") {
                     loop {
                         let ip = self.pos();
                         let d = self.designator()?;
@@ -1676,6 +1831,152 @@ impl Compiler {
                 if b == Readln {
                     self.emit("JSR RRDLN");
                 }
+                if let Some(f) = file {
+                    self.gen_addr(&f);
+                    self.emit("JSR RINSW");
+                    self.io_end(p);
+                }
+            }
+            Assign | Rename => {
+                self.expect_sym("(")?;
+                let f = self.file_var(None)?;
+                self.expect_sym(",")?;
+                let n = self.str_expr()?;
+                self.expect_sym(")")?;
+                self.io_begin(p);
+                self.gen_str(&n);
+                self.emit("PSHS X");
+                self.gen_addr(&f);
+                self.emit("PULS Y");
+                self.emit(if b == Assign { "JSR RASSIGN" } else { "JSR RRENAM" });
+                self.io_end(p);
+            }
+            Reset | Rewrite => {
+                self.expect_sym("(")?;
+                let f = self.file_var(None)?;
+                let kind = self.file_kind(f.ty).unwrap();
+                let size = if self.accept_sym(",") {
+                    if kind != FileKind::Untyped {
+                        return self.err("rozmiar rekordu można podać tylko dla pliku bez typu (file)");
+                    }
+                    Some(self.expr_of(T_INT)?)
+                } else {
+                    None
+                };
+                self.expect_sym(")")?;
+                self.io_begin(p);
+                match kind {
+                    FileKind::Text => {
+                        self.gen_addr(&f);
+                        self.emit(if b == Reset { "JSR RRESETT" } else { "JSR RREWRTT" });
+                    }
+                    FileKind::Untyped | FileKind::Typed(_) => {
+                        let (size, hdr) = match kind {
+                            FileKind::Typed(et) => (Expr::int(self.size(et)), 1),
+                            _ => (size.unwrap_or(Expr::int(128)), 0),
+                        };
+                        self.push_args(&[size]);
+                        self.gen_addr(&f);
+                        self.emit("PULS D");
+                        self.emit(format!("LDY #{hdr}"));
+                        self.emit(if b == Reset { "JSR RRESETB" } else { "JSR RREWRTB" });
+                    }
+                }
+                self.io_end(p);
+            }
+            Append | Close | Erase | Flush => {
+                self.expect_sym("(")?;
+                let f = self.file_var(if b == Append { Some(true) } else { None })?;
+                self.expect_sym(")")?;
+                self.io_begin(p);
+                self.gen_addr(&f);
+                self.emit(match b {
+                    Append => "JSR RAPPEND",
+                    Close => "JSR RCLOSE",
+                    Erase => "JSR RERASE",
+                    _ => "JSR RFLUSH",
+                });
+                self.io_end(p);
+            }
+            GetDate | GetTime => {
+                self.expect_sym("(")?;
+                for i in 0..4 {
+                    if i > 0 {
+                        self.expect_sym(",")?;
+                    }
+                    let d = self.int_var()?;
+                    self.gen_addr(&d);
+                    self.emit("PSHS X");
+                }
+                self.expect_sym(")")?;
+                self.emit(if b == GetDate { "JSR RGETD" } else { "JSR RGETT" });
+                self.emit("LEAS 8,S");
+            }
+            SetDate | SetTime => {
+                self.expect_sym("(")?;
+                let mut args = vec![];
+                for i in 0..if b == SetDate { 3 } else { 4 } {
+                    if i > 0 {
+                        self.expect_sym(",")?;
+                    }
+                    args.push(self.expr_of(T_INT)?);
+                }
+                self.expect_sym(")")?;
+                let n = args.len() * 2;
+                self.push_args(&args);
+                self.emit(if b == SetDate { "JSR RSETD" } else { "JSR RSETT" });
+                self.emit(format!("LEAS {n},S"));
+            }
+            Seek | LongSeek => {
+                self.expect_sym("(")?;
+                let f = self.file_var(Some(false))?;
+                let mut args = vec![];
+                for _ in 0..if b == Seek { 1 } else { 3 } {
+                    self.expect_sym(",")?;
+                    args.push(self.expr_of(T_INT)?);
+                }
+                self.expect_sym(")")?;
+                self.io_begin(p);
+                self.push_args(&args);
+                self.gen_addr(&f);
+                if b == Seek {
+                    self.emit("PULS D");
+                    self.emit("JSR RSEEK");
+                } else {
+                    self.emit("JSR RLSEEK");
+                    self.emit("LEAS 6,S");
+                }
+                self.io_end(p);
+            }
+            BlockRead | BlockWrite => {
+                self.expect_sym("(")?;
+                let fp = self.pos();
+                let f = self.file_var(Some(false))?;
+                if self.file_kind(f.ty) != Some(FileKind::Untyped) {
+                    return Err(self.error_at(fp, "blockread/blockwrite: plik bez typu (file)"));
+                }
+                self.expect_sym(",")?;
+                let buf = self.designator()?;
+                self.expect_sym(",")?;
+                let n = self.expr_of(T_INT)?;
+                let res = if self.accept_sym(",") { Some(self.int_var()?) } else { None };
+                self.expect_sym(")")?;
+                self.io_begin(p);
+                self.push_args(&[n]);
+                self.gen_addr(&buf);
+                self.emit("PSHS X");
+                self.gen_addr(&f);
+                self.emit("PULS Y");
+                self.emit("PULS D");
+                self.emit(match (b, res.is_some()) {
+                    (BlockRead, false) => "JSR RBLKRD0",
+                    (BlockRead, true) => "JSR RBLKRD",
+                    _ => "JSR RBLKWR",
+                });
+                if let Some(r) = res {
+                    self.gen_store(&r);
+                }
+                self.io_end(p);
             }
             Inc | Dec => {
                 self.expect_sym("(")?;
@@ -1861,6 +2162,80 @@ impl Compiler {
         Ok(())
     }
 
+    /// Pierwszy argument write/read, jeśli to zmienna plikowa.
+    fn try_file_arg(&mut self) -> R<Option<Desig>> {
+        let Tok::Ident(n) = self.tok().clone() else { return Ok(None) };
+        if self.lookup_with(&n).is_none() && !matches!(self.lookup(&n), Some(Sym::Var(_))) {
+            return Ok(None);
+        }
+        let save = self.p;
+        match self.designator() {
+            Ok(d) if self.file_kind(d.ty).is_some() && (self.is_sym(",") || self.is_sym(")")) => {
+                self.uses_files = true;
+                Ok(Some(d))
+            }
+            _ => {
+                self.p = save;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Zmienna plikowa; `text`: Some(true) – tylko tekstowy, Some(false) – nie tekstowy.
+    pub fn file_var(&mut self, text: Option<bool>) -> R<Desig> {
+        let p = self.pos();
+        let d = self.designator()?;
+        let Some(k) = self.file_kind(d.ty) else {
+            return Err(self.error_at(p, format!("oczekiwano zmiennej plikowej, a jest {}", self.type_name(d.ty))));
+        };
+        match text {
+            Some(true) if k != FileKind::Text => return Err(self.error_at(p, "oczekiwano pliku tekstowego (text)")),
+            Some(false) if k == FileKind::Text => return Err(self.error_at(p, "to działa tylko dla plików binarnych (file, file of)")),
+            _ => {}
+        }
+        self.uses_files = true;
+        Ok(d)
+    }
+
+    /// Początek operacji na pliku: przy {$I-} błędy nie kończą programu.
+    fn io_begin(&mut self, p: Pos) {
+        self.uses_files = true;
+        if !self.iochk_at(p) {
+            self.emit("CLR RIOCHK");
+        }
+    }
+
+    fn io_end(&mut self, p: Pos) {
+        if !self.iochk_at(p) {
+            self.emit("INC RIOCHK");
+        }
+    }
+
+    fn iochk_at(&self, p: Pos) -> bool {
+        self.toks.iter().find(|t| t.pos == p).is_none_or(|t| t.iochk)
+    }
+
+    /// read/write na pliku typowanym: zmienne typu składowej (już po nazwie pliku).
+    fn typed_io(&mut self, f: &Desig, et: TypeId, rt: &str, p: Pos) -> R<()> {
+        self.io_begin(p);
+        while self.accept_sym(",") {
+            let vp = self.pos();
+            let v = self.designator()?;
+            if !(v.ty == et || self.assignable(et, v.ty) && self.size(v.ty) == self.size(et)) {
+                return Err(self.error_at(vp, format!("oczekiwano zmiennej typu {}", self.type_name(et))));
+            }
+            self.gen_addr(&v);
+            self.emit("PSHS X");
+            self.gen_addr(f);
+            self.emit("PULS Y");
+            self.emit(format!("LDD #{}", self.size(et)));
+            self.emit(format!("JSR {rt}"));
+        }
+        self.expect_sym(")")?;
+        self.io_end(p);
+        Ok(())
+    }
+
     fn write_item(&mut self) -> R<()> {
         let p = self.pos();
         let e = self.expression()?;
@@ -1965,7 +2340,13 @@ RSEED   RMB 2
 RTMPW   RMB 2
 RLST    RMB 1
 RLPOS   RMB 1
-RLBUF   RMB 130
+RLBUF   RMB 257
+ROUTF   RMB 2
+RINF    RMB 2
+RIOCHK  RMB 1
+RIORES  RMB 1
+RM32    RMB 4
+RFCB2   RMB 36
 RNEG    RMB 1
 RNUMS   RMB 8
 RAPTR   RMB 2

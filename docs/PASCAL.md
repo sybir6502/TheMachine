@@ -4,10 +4,11 @@ Kompilator Pascala w dialekcie wzorowanym na Turbo Pascalu 3/7. Działa na PC
 (`maszyna pascal`) i tłumaczy program na asembler 6809. Wynikiem jest program `.COM` dla
 systemu PS/M (zob. [SYSTEM.md](SYSTEM.md)). Do każdego programu dołączana jest biblioteka
 uruchomieniowa: wypisywanie, czytanie, napisy, zbiory i sterta. Ma około 2,3 KB, więc
-najmniejszy program zajmuje około 2,5 KB.
+najmniejszy program zajmuje około 2,5 KB. Program używający plików dostaje jeszcze około
+1,5 KB obsługi plików.
 
-To pierwszy etap. Typ `real`, pliki (`text`, `file of`) i moduły do grafiki i dźwięku
-przyjdą później. Docelowo kompilator ma działać także na samej Maszynie.
+Typ `real` i moduły do grafiki i dźwięku przyjdą później. Docelowo kompilator ma działać
+także na samej Maszynie.
 
 ## 1. Użycie
 
@@ -33,6 +34,8 @@ Przykłady w `sw/pascal/`:
 | `sito.pas` | sito Eratostenesa: tablica `boolean`, `fillchar`, formatowanie `i:5` |
 | `hanoi.pas` | wieże Hanoi: rekurencja, parametry `char` |
 | `notes.pas` | notatnik: lista na stercie (`new`/`dispose`), rekordy, `case` na znakach, `val`, `pos` |
+| `dbf.inc` | moduł do plików `.DBF` (dBASE, zgodnych z programem BAZA), dołączany przez `{$I dbf.inc}` |
+| `log.pas` | LOG – dziennik łączności krótkofalarskich na plikach `.DBF`, eksport ADIF ([LOG.md](LOG.md)) |
 
 ## 2. Język
 
@@ -51,6 +54,8 @@ Przykłady w `sw/pascal/`:
 | `record ... end` | | bez części wariantowych (`case`) |
 | `set of T` | 32 | elementy o numerach 0..255 |
 | `^T`, `pointer` | 2 | `nil`, `new`, `dispose`, `^` |
+| `text` | 439 | plik tekstowy |
+| `file`, `file of T` | 180 | plik bez typu (`blockread`/`blockwrite`) i plik typowany |
 
 `packed` jest akceptowane i nie ma znaczenia.
 
@@ -69,8 +74,12 @@ Przykłady w `sw/pascal/`:
   - parametry przekazuje się przez wartość, `var` albo `const` (ten działa jak przez wartość);
   - `var s: string` przyjmuje napis o dowolnej długości maksymalnej (tzw. otwarty napis);
   - funkcja może zwracać typ porządkowy, wskaźnik albo `string`;
-  - wynik przypisuje się do nazwy funkcji.
-- `{$I plik}` dołącza plik źródłowy (domyślne rozszerzenie `.pas`). Pozostałe dyrektywy są pomijane.
+  - wynik przypisuje się do nazwy funkcji;
+  - funkcję można wywołać jak procedurę (wynik jest pomijany, jak w Turbo Pascalu 7);
+  - plik przekazuje się tylko jako parametr `var`.
+- `{$I plik}` dołącza plik źródłowy (domyślne rozszerzenie `.pas`). `{$I-}` i `{$I+}`
+  wyłączają i włączają kończenie programu przy błędach plików (zob. [Pliki](#pliki)).
+  Pozostałe dyrektywy są pomijane.
 - Komentarze: `{ }`, `(* *)`, `//`.
 
 ### Instrukcje
@@ -103,6 +112,8 @@ jest bezpieczne.
 | liczby | `abs`, `sqr`, `odd`, `succ`, `pred`, `ord`, `chr`, `hi`, `lo`, `swap`, `inc(x[, n])`, `dec(x[, n])`, `random(n)`, `randomize` |
 | napisy | `length`, `copy`, `concat`, `pos`, `delete`, `insert`, `upcase`, `str(x[:w], s)`, `val(s, x, kod)` |
 | pamięć | `new`, `dispose`, `memavail`, `maxavail`, `sizeof`, `fillchar`, `move`, `addr`, `ptr`, `mem[a]`, `memw[a]` |
+| pliki | `assign`, `reset`, `rewrite`, `append`, `close`, `erase`, `rename`, `flush`, `eof`, `eoln(f)`, `seek`, `filepos`, `filesize`, `blockread`, `blockwrite`, `longseek`, `ioresult` |
+| zegar (jak `Dos`) | `getdate(r, m, d, dzien_tyg)`, `gettime(g, m, s, s100)`, `setdate(r, m, d)`, `settime(g, m, s, s100)` |
 | inne | `high`, `low`, `paramcount`, `paramstr(n)`, `halt[(kod)]` |
 
 `readln` czyta całą linię z edycją (Backspace). `read` liczb i znaków bierze kolejne
@@ -112,12 +123,114 @@ elementy z bieżącej linii. Argumenty z wiersza poleceń (`A>PROG ala ma kota`)
 `write` wypisuje elementy po kolei. W `writeln('Wynik: ', f(x))` napis „Wynik: ” pojawi
 się przed tym, co wypisze sama `f`. Tak samo działa Turbo Pascal.
 
+Zegar (`getdate`, `gettime`) to zegar czasu rzeczywistego Maszyny, czyli data i godzina UTC
+([MAPA_PAMIECI.md](MAPA_PAMIECI.md#zegar-czasu-rzeczywistego)). Na PC emulator ustawia go
+z zegara komputera. Na Pico po włączeniu trzeba go ustawić (`setdate`, `settime`). Czy jest
+ustawiony, pokazuje `mem[$FF32] and 1`. `s100` jest zawsze 0.
+
+### Pliki
+
+Pliki leżą na dyskach PS/M. Nazwa może zawierać dysk (`'B:DANE.TXT'`), a wielkość liter nie
+ma znaczenia.
+
+```pascal
+var t: text; s: string; n: integer;
+begin
+  assign(t, 'notatki.txt');
+  rewrite(t);                      { nowy plik (stary jest usuwany) }
+  writeln(t, 'Pierwsza linia');
+  writeln(t, 12, ' ', 34);
+  close(t);
+  append(t);                       { dopisywanie na końcu }
+  writeln(t, 'Dopisane');
+  close(t);
+  reset(t);                        { czytanie od początku }
+  while not eof(t) do begin
+    readln(t, s);
+    writeln(s)
+  end;
+  close(t)
+end.
+```
+
+- **Pliki tekstowe** (`text`): `write`/`writeln`/`read`/`readln` z plikiem jako pierwszym
+  argumentem, `eof(f)`, `eoln(f)`, `append`. Linie kończą się CR LF, a koniec tekstu
+  oznacza `^Z` (jak w CP/M). Linia może mieć do 255 znaków.
+- **Pliki typowane** (`file of T`): `read(f, zmienna)`, `write(f, zmienna)`, `seek(f, n)`
+  (od 0), `filepos`, `filesize`, `eof`. Plik zaczyna się 4-bajtowym nagłówkiem z liczbą
+  i rozmiarem składowych, jak w Turbo Pascalu 3 pod CP/M, więc `filesize` jest dokładne.
+- **Pliki bez typu** (`file`): `reset(f, rozmiar)` i `rewrite(f, rozmiar)` ustalają rozmiar
+  rekordu (domyślnie 128), `blockread(f, bufor, ile[, wynik])`, `blockwrite(...)`, `seek`.
+  Rozszerzenie: `longseek(f, n, rozmiar, przesunięcie)` ustawia pozycję na bajt
+  `n * rozmiar + przesunięcie` (liczone na 24 bitach, więc działa też w plikach większych
+  niż 32 KB).
+- `erase(f)` usuwa plik, `rename(f, 'NOWA.TXT')` zmienia nazwę, `flush(f)` zapisuje bufor.
+  Zawsze trzeba wywołać `close`, inaczej ostatnie zmiany mogą nie trafić na dysk.
+
+Błąd pliku domyślnie kończy program (jak w Turbo Pascalu). Po `{$I-}` program działa dalej,
+a kod błędu zwraca `ioresult` (0 = bez błędu). Do czasu odczytania `ioresult` kolejne
+operacje na plikach są pomijane:
+
+```pascal
+assign(t, 'ustaw.cfg');
+{$I-} reset(t); {$I+}
+if ioresult <> 0 then writeln('Brak pliku - ustawienia domyślne');
+```
+
+### Moduł dbf.inc
+
+`sw/pascal/dbf.inc` czyta i zapisuje pliki `.DBF` w formacie dBASE III. To ten sam format,
+którego używa BAZA, więc plik zapisany w Pascalu można przeglądać i zmieniać w BAZA,
+i odwrotnie. Pola: `C` (napis), `N` (liczba zapisana tekstem), `D` (data `RRRRMMDD`),
+`L` (logiczna `T`/`F`).
+
+```pascal
+{$I dbf.inc}
+var db: TDbf; i: integer;
+begin
+  if not DbOtworz(db, 'KLIENCI.DBF') then begin
+    DbNowa(db);                              { nowy plik: pola, potem DbUtworz }
+    DbPole(db, 'NAZWISKO', 'C', 20, 0);
+    DbPole(db, 'WIEK', 'N', 3, 0);
+    DbUtworz(db, 'KLIENCI.DBF')
+  end;
+  DbDopisz(db);                              { nowy rekord na końcu }
+  DbUstaw(db, 'NAZWISKO', 'Kowalski');
+  DbUstawLiczbe(db, 'WIEK', 42);
+  for i := 1 to db.liczba do begin
+    DbIdz(db, i);
+    if not DbUsuniety(db) then
+      writeln(DbCzytaj(db, 'NAZWISKO'), ' ', DbCzytajLiczbe(db, 'WIEK'))
+  end;
+  DbZamknij(db)
+end.
+```
+
+| | |
+|---|---|
+| `DbOtworz(db, nazwa)`, `DbZamknij(db)` | otwarcie (`false`, gdy się nie da – opis w `DbBlad`) i zamknięcie |
+| `DbNowa(db)`, `DbPole(db, nazwa, typ, dł, miejsca)`, `DbUtworz(db, nazwa)` | nowy plik |
+| `db.liczba`, `db.nr` | liczba rekordów, bieżący rekord |
+| `DbIdz(db, n)`, `DbDopisz(db)`, `DbZapisz(db)` | przejście do rekordu, nowy pusty rekord, zapis zmian |
+| `DbCzytaj(db, pole)`, `DbCzytajLiczbe(db, pole)` | wartość pola (bez spacji na brzegach) |
+| `DbUstaw(db, pole, napis)`, `DbUstawLiczbe(db, pole, n)` | zmiana pola (`N` wyrównane do prawej) |
+| `DbUsuniety(db)`, `DbUsun(db, tak)` | znacznik usunięcia (`*`); rekordy usuwa z pliku `PACK` w BAZA |
+
+Zmieniony rekord jest zapisywany przy `DbIdz`, `DbDopisz`, `DbZapisz` i `DbZamknij`, a liczba
+rekordów w nagłówku od razu przy `DbDopisz`. Plik do 32767 rekordów, rekord do 1024 bajtów.
+
 ### Błędy wykonania
 
 Program kończy się komunikatem i wraca do `A>`:
 
 | kod | znaczenie |
 |---|---|
+| 2 | brak pliku (`reset`, `append`, `erase`, `rename`) |
+| 100 | odczyt za końcem pliku (`read` pliku typowanego, `blockread` bez wyniku) |
+| 101 | błąd zapisu (dysk albo katalog pełny) |
+| 103 | plik nie jest otwarty |
+| 104 | plik nie jest otwarty do odczytu |
+| 105 | plik nie jest otwarty do zapisu |
 | 106 | zła liczba przy `read`/`readln` |
 | 200 | dzielenie przez zero |
 | 203 | brak pamięci na stercie (`new`) |
@@ -129,7 +242,6 @@ zakresem są wykrywane przy kompilacji.
 ### Czego nie ma (w tym etapie)
 
 - `real` i `/`;
-- pliki (`text`, `file of`, `assign`, `reset`);
 - `goto`/`label`;
 - rekordy wariantowe;
 - `longint`/`word`;
@@ -147,7 +259,7 @@ Pamięć programu w PS/M:
 
 | adresy | zawartość |
 |---|---|
-| `$1000` | biblioteka uruchomieniowa, procedury, program główny, stałe |
+| `$1000` | biblioteka uruchomieniowa (z obsługą plików, jeśli są używane), procedury, program główny, stałe |
 | za kodem | zmienne globalne (zerowane przy starcie) |
 | za zmiennymi | sterta (`new`) rosnąca w górę, do 512 bajtów od stosu |
 | `$BFFF` w dół | stos: ramki procedur, zmienne lokalne, napisy tymczasowe |

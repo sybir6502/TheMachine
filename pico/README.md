@@ -87,7 +87,7 @@ W bibliotece są też dwa dyski z systemem operacyjnym PS/M (opis: [docs/SYSTEM.
 | dysk | rozmiar | zawartość |
 |---|---|---|
 | `PSM` | 384 KB | PS/M i programy `STAT`, `PIP`, `FORMAT`, `DUMP`, `HELLO`, `BASIC` (zapis do plików) |
-| `BAZA` | 256 KB | PS/M, baza danych `BAZA` (jak dBASE IV, [docs/BAZA.md](../docs/BAZA.md)), `STAT`, `PIP` i przykładowa baza `KLIENCI.DBF` |
+| `BAZA` | 256 KB | PS/M, baza danych `BAZA` (jak dBASE IV, [docs/BAZA.md](../docs/BAZA.md)), `STAT`, `PIP` przykładowa baza `KLIENCI.DBF` i dziennik łączności `LOG` ([docs/LOG.md](../docs/LOG.md)) |
 
 `B NAZWA` w monitorze podłącza dysk o tej nazwie do napędu 0 (w miejsce dysku BASIC) i z niego
 startuje:
@@ -104,6 +104,9 @@ A>BAZA KLIENCI
 `BYE` wraca do monitora. W PS/M dyski z biblioteki podłącza `STAT B:=NAZWA` (`STAT DSK:`
 pokazuje bibliotekę), a nowy dysk PS/M tworzy `FORMAT B: NAZWA 256`; pliki kopiuje
 `PIP` (`PIP B:=A:*.DBF`). Po ponownym włączeniu w napędzie 0 jest znowu dysk BASIC.
+
+Pico nie ma podtrzymywanego zegara, więc po włączeniu data i godzina Maszyny nie są
+ustawione. `LOG` sam o nie pyta; w programach w Pascalu ustawiają je `setdate` i `settime`.
 
 Nowa wersja firmware odświeża na dyskach `PSM` i `BAZA` system i dołączone pliki (tylko te,
 które się zmieniły albo których brak); własne pliki i etykieta zostają. Czysty dysk powstaje po
@@ -168,9 +171,10 @@ refreshes only the interpreter on it and keeps saved programs.
 
 PS/M: the built-in disks `PSM` (384 KB: the PS/M operating system with `STAT`, `PIP`, `FORMAT`,
 `DUMP`, `HELLO`, `BASIC`) and `BAZA` (256 KB: PS/M with the dBASE-like database `BAZA`, `STAT`,
-`PIP` and a sample `KLIENCI.DBF`) boot with `B PSM` / `B BAZA` in the monitor: the named disk is
+`PIP`, a sample `KLIENCI.DBF` and the `LOG` logbook, [docs/en/LOG.md](../docs/en/LOG.md)) boot with `B PSM` / `B BAZA` in the monitor: the named disk is
 mounted in drive 0 first. In PS/M, `STAT DSK:` lists the library, `STAT B:=NAME` mounts disks and `FORMAT B: NAME 256`
-creates new ones. A firmware update refreshes the system and the shipped files that changed or
+creates new ones. The Machine's date and time are not set after power-on (the Pico has no
+battery-backed clock); `LOG` asks for them. A firmware update refreshes the system and the shipped files that changed or
 are missing; user files and the label stay. See [docs/en/SYSTEM.md](../docs/en/SYSTEM.md) and
 [docs/en/BAZA.md](../docs/en/BAZA.md). Changes reach the flash about
 0.3 s after the last write, so wait a moment after `SAVE` before unplugging. Flashing a new

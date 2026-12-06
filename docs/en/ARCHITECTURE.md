@@ -74,6 +74,7 @@ The program must then provide its own interrupt vectors at `$FFF0-$FFFF`.
 | `$FF2B` | R | disk: error code of the last operation (0 = none) |
 | `$FF30` | R/W | timer: write b0 = IRQ enabled; read b7 = tick occurred (cleared on read) |
 | `$FF31` | R | timer: tick counter mod 256 |
+| `$FF32-$FF3A` | R/W | real-time clock (UTC date and time), see [MEMORY_MAP.md](MEMORY_MAP.md#real-time-clock) |
 | `$FF40-$FF4C` | | video, see below |
 | `$FF50` | R | key state for games: b0 ←, b1 →, b2 ↑, b3 ↓, b4 space (1 = held down now) |
 | `$FF52-$FF53` | R/W | settings memory (64 B, non-volatile): byte number, value; see [NETWORK.md](NETWORK.md) |

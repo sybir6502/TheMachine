@@ -17,7 +17,7 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
 * **ASCII character terminal**: ACIA-style port with an optional receive interrupt
 * **Disks**: 4 drives, images with 512-byte sectors, PIO or DMA transfer; a disk library
   (create, mount, delete, labels, list) available from the host and from inside the machine
-* **50 Hz timer** raising IRQ interrupts
+* **50 Hz timer** raising IRQ interrupts, and a **real-time clock** (date and time)
 * **Video card**: 40×25 text in 16 colours, 320×200 graphics in 4 colours and 160×200
   in 16 colours; the image lives in a RAM page and is shown in a separate window on the PC (`--video`)
 * **Sound** compatible with the AY-3-8912: 3 channels, noise, envelope; on the PC through
@@ -203,7 +203,8 @@ maszyna run --disk psm                   # in the monitor: B
 ```
 
 Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md), the database: [docs/en/BAZA.md](docs/en/BAZA.md),
-Pascal: [docs/en/PASCAL.md](docs/en/PASCAL.md).
+Pascal: [docs/en/PASCAL.md](docs/en/PASCAL.md). Written in Pascal: `LOG`, an amateur radio
+logbook on `.DBF` files with ADIF export ([docs/en/LOG.md](docs/en/LOG.md)).
 
 ### Raspberry Pi Pico
 
@@ -315,7 +316,8 @@ docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
 docs/en/SYSTEM.md     the PS/M operating system (CP/M-style): commands, BDOS calls, disk format
 docs/en/BASIC.md      the MASZYNA BASIC language
 docs/en/BAZA.md       BAZA, the dBASE-style database for PS/M (.DBF files)
-docs/en/PASCAL.md     the Pascal compiler: language, built-ins, how it works
+docs/en/PASCAL.md     the Pascal compiler: language, built-ins, files, how it works
+docs/en/LOG.md        LOG, the amateur radio logbook in Pascal
 docs/en/NES.md        NES games: the translator, the NES card, verification
 ```
 
@@ -327,9 +329,9 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-77 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+84 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
-booting from disk, 256/512 KB banks, disk read and write, timer interrupts, BASIC: arrays,
+booting from disk, 256/512 KB banks, disk read and write, timer interrupts, the real-time clock calendar, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
 (frequency, envelope, noise), the game with an automatic player, the monitor disassembler
 (every 6809 opcode and every indexed postbyte assembled back), the demo (50 frames per
@@ -344,7 +346,8 @@ clients over UDP), the BAZA database (expressions and BCD arithmetic, CREATE/APP
 REPLACE/LOCATE/PACK, .DBF files checked on the PC side and PC-made files read, a file of
 several extents, compacting the string heap), the Pascal compiler (programs run under PS/M:
 arithmetic, recursion and nested procedures, records, pointers and the heap, sets, strings,
-keyboard input, runtime and compile errors, the example programs), the Pico's built-in PS/M and BAZA disks
+keyboard input, runtime and compile errors, the example programs, text, typed and untyped
+files, the clock, the dbf.inc module with BAZA reading its files, the LOG logbook), the Pico's built-in PS/M and BAZA disks
 (`B PSM` / `B BAZA` from the monitor, refreshing system and files after a firmware update
 while keeping user files), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
@@ -382,7 +385,7 @@ na PC (Ubuntu) i na mikrokontrolerach (RP2040/RP2350, ESP32 …).
 * **Terminal znakowy ASCII**: port w stylu ACIA, z opcjonalnym przerwaniem przy odbiorze
 * **Dyski**: 4 napędy, obrazy z sektorami 512 B, transfer PIO lub DMA; biblioteka dysków
   (tworzenie, podłączanie, usuwanie, etykiety, lista) dostępna z hosta i z wnętrza Maszyny
-* **Zegar 50 Hz** generujący przerwania IRQ
+* **Zegar 50 Hz** generujący przerwania IRQ i **zegar czasu rzeczywistego** (data i godzina)
 * **Karta graficzna**: tekst 40×25 w 16 kolorach, grafika 320×200 w 4 kolorach i 160×200
   w 16 kolorach; obraz w stronie RAM, na PC w osobnym oknie (`--video`)
 * **Dźwięk** zgodny z AY-3-8912: 3 kanały, szum, obwiednia; na PC przez systemowy
@@ -567,7 +570,8 @@ maszyna run --disk psm                   # w monitorze: B
 ```
 
 Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md), baza danych: [docs/BAZA.md](docs/BAZA.md),
-Pascal: [docs/PASCAL.md](docs/PASCAL.md).
+Pascal: [docs/PASCAL.md](docs/PASCAL.md). W Pascalu napisany jest `LOG` – dziennik łączności
+krótkofalarskich na plikach `.DBF` z eksportem ADIF ([docs/LOG.md](docs/LOG.md)).
 
 ### Raspberry Pi Pico
 
@@ -676,7 +680,8 @@ docs/MAPA_PAMIECI.md  mapa pamięci: strony RAM, okna MMU, ROM, rejestry I/O, pr
 docs/ARCHITEKTURA.md  działanie urządzeń, API ROM, przenoszenie na MCU
 docs/BASIC.md         opis języka MASZYNA BASIC
 docs/BAZA.md          BAZA – baza danych dla PS/M na wzór dBASE (pliki .DBF)
-docs/PASCAL.md        kompilator Pascala: język, procedury wbudowane, jak działa
+docs/PASCAL.md        kompilator Pascala: język, procedury wbudowane, pliki, jak działa
+docs/LOG.md           LOG – dziennik łączności krótkofalarskich w Pascalu
 docs/SIEC.md          sieć Maszyn (wzorowana na Econecie): projekt i stan prac
 docs/SYSTEM.md        system operacyjny PS/M (na wzór CP/M): polecenia, wywołania BDOS, format dysku
 docs/NES.md           gry NES: tłumacz, karta NES, sprawdzanie zgodności
@@ -689,9 +694,9 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-77 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+84 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
-banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, BASIC: tablice, teksty, dyski,
+banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, kalendarz zegara czasu rzeczywistego, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
 dźwięku (częstotliwość, obwiednia, szum), gra z automatycznym graczem, deasembler monitora
 (każdy kod 6809 i każdy bajt trybu indeksowego złożony z powrotem assemblerem), demo
@@ -706,7 +711,8 @@ klientami przez UDP), baza danych BAZA (wyrażenia i arytmetyka BCD, CREATE/APPE
 REPLACE/LOCATE/PACK, pliki .DBF sprawdzane po stronie PC i pliki z PC czytane przez BAZA,
 plik wieloczęściowy, upakowanie sterty napisów), kompilator Pascala (programy uruchamiane
 w PS/M: arytmetyka, rekurencja i procedury zagnieżdżone, rekordy, wskaźniki i sterta, zbiory,
-napisy, czytanie z klawiatury, błędy wykonania i kompilacji, programy przykładowe), wbudowane dyski PS/M i BAZA z Pico
+napisy, czytanie z klawiatury, błędy wykonania i kompilacji, programy przykładowe, pliki
+tekstowe, typowane i bez typu, zegar, moduł dbf.inc z plikami czytanymi przez BAZA, dziennik LOG), wbudowane dyski PS/M i BAZA z Pico
 (`B PSM` / `B BAZA` w monitorze, odświeżanie systemu i plików po aktualizacji firmware
 z zachowaniem plików użytkownika) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.

@@ -65,7 +65,7 @@ disk):
 | disk | size | files |
 |---|---|---|
 | `PSM` | 384 KB | `STAT.COM`, `PIP.COM`, `FORMAT.COM`, `DUMP.COM`, `HELLO.COM`, `BASIC.COM` |
-| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, the sample database `KLIENCI.DBF` (bootable with PS/M) |
+| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, the sample database `KLIENCI.DBF`, the `LOG.COM` logbook (bootable with PS/M) |
 
 In the monitor, `B PSM` or `B BAZA` mounts the disk in drive 0 and boots PS/M from it
 (`SERWER.COM` and `NET` are left out – the Pico has no network). Other library disks are

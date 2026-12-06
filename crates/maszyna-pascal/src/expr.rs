@@ -753,7 +753,27 @@ impl Compiler {
             }
             ReadKey => f(ReadKey, vec![], T_CHAR),
             KeyPressed => f(KeyPressed, vec![], T_BOOL),
-            Eoln => f(Eoln, vec![], T_BOOL),
+            Eoln | Eof | FileSize | FilePos => {
+                if b == Eoln && !self.is_sym("(") {
+                    return Ok(f(Eoln, vec![], T_BOOL));
+                }
+                if b == Eof && !self.is_sym("(") {
+                    return Err(self.error_at(p, "eof: podaj plik, np. eof(f)"));
+                }
+                self.expect_sym("(")?;
+                let d = self.file_var(match b {
+                    Eoln => Some(true),
+                    FileSize | FilePos => Some(false),
+                    _ => None,
+                })?;
+                self.expect_sym(")")?;
+                let ft = d.ty;
+                f(b, vec![Expr { k: EK::Addr(d), ty: ft }], if matches!(b, Eoln | Eof) { T_BOOL } else { T_INT })
+            }
+            IOResult => {
+                self.uses_files = true;
+                f(IOResult, vec![], T_INT)
+            }
             MemAvail | MaxAvail | ParamCount => f(b, vec![], T_INT),
             Hi | Lo | Swap => {
                 let e = self.one_arg()?;

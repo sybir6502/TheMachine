@@ -72,6 +72,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF2B` | R | dysk: kod błędu ostatniej operacji (0 = brak) |
 | `$FF30` | R/W | zegar: zapis b0 = IRQ włączone; odczyt b7 = tyknięcie (odczyt kasuje) |
 | `$FF31` | R | zegar: licznik tyknięć mod 256 |
+| `$FF32-$FF3A` | R/W | zegar czasu rzeczywistego (data i godzina UTC), patrz [MAPA_PAMIECI.md](MAPA_PAMIECI.md#zegar-czasu-rzeczywistego) |
 | `$FF40-$FF4C` | | karta graficzna, patrz niżej |
 | `$FF60` | R/W | dźwięk: numer rejestru układu zgodnego z AY-3-8912 (0-15) |
 | `$FF61` | R/W | dźwięk: zawartość wybranego rejestru |

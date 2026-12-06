@@ -19,18 +19,42 @@ fn run(src: &str, input: &str) -> String {
 }
 
 fn run_com(com: &[u8], input: &str) -> String {
+    let (out, _) = run_disk(&[("PROG.COM", com)], &format!("PROG\n{input}"), None);
+    program_output(&out, "PROG")
+}
+
+/// Uruchamia PS/M z plikami na dysku; `keys` – polecenia po `A>`; `time` – zegar (Unix).
+/// Zwraca cały tekst z terminala i obraz dysku.
+fn run_disk(files: &[(&str, &[u8])], keys: &str, time: Option<u64>) -> (String, Vec<u8>) {
     let mut img = vec![0u8; 256 * 1024];
     psm::format(&mut img, Some("Pascal")).unwrap();
-    PsmFs::open(&mut img).unwrap().write("PROG.COM", com).unwrap();
-    let keys = format!("B\nPROG\n{input}BYE\nQ\n");
+    let mut fs = PsmFs::open(&mut img).unwrap();
+    for (name, data) in files {
+        fs.write(name, data).unwrap();
+    }
+    let keys = format!("B\n{keys}BYE\nQ\n");
     let mut ram = vec![0u8; 256 * 1024];
     let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(&keys), RamDisk { data: &mut img }, 2_000_000);
-    let r = m.run(400_000_000);
+    if let Some(t) = time {
+        m.sys.timer.set_unix_time(t);
+    }
+    let r = m.run(2_000_000_000);
     let out = m.sys.terminal.host.output_text();
     assert_eq!(r, StopReason::Exit(0), "{out}");
-    let a = out.find("A>PROG\r\n").expect(&out) + 8;
+    drop(m);
+    (out.replace("\r\n", "\n"), img)
+}
+
+/// Tekst wypisany przez polecenie `cmd` (od `A>cmd` do następnego `A>`).
+fn program_output(out: &str, cmd: &str) -> String {
+    let start = format!("A>{cmd}\n");
+    let a = out.find(&start).expect(out) + start.len();
     let b = out[a..].find("A>").map_or(out.len(), |b| a + b);
-    out[a..b].replace("\r\n", "\n")
+    out[a..b].to_string()
+}
+
+fn disk_file(img: &mut [u8], name: &str) -> Vec<u8> {
+    PsmFs::open(img).unwrap().read(name).unwrap()
 }
 
 fn compile_err(src: &str) -> String {
@@ -329,10 +353,13 @@ fn compile_errors() {
     assert!(e.contains("oczekiwano warunku"), "{e}");
 }
 
-fn example(name: &str, input: &str) -> String {
+fn example_com(name: &str) -> Vec<u8> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/pascal").join(name);
-    let o = maszyna_pascal::compile_file(&p).unwrap_or_else(|e| panic!("{e}"));
-    run_com(&o.com, input)
+    maszyna_pascal::compile_file(&p).unwrap_or_else(|e| panic!("{e}")).com
+}
+
+fn example(name: &str, input: &str) -> String {
+    run_com(&example_com(name), input)
 }
 
 #[test]
@@ -366,4 +393,249 @@ fn example_programs_compile() {
         }
     }
     assert!(n >= 3);
+}
+
+#[test]
+fn text_typed_and_untyped_files() {
+    let out = run(
+        "program Pliki;
+type Osoba = record imie: string[10]; wiek: integer end;
+var
+  t: text; s: string; i, n, a, b, suma, ile: integer;
+  fo: file of Osoba; o: Osoba;
+  fb: file; buf: array[1..300] of byte;
+begin
+  assign(t, 'test.txt');
+  rewrite(t);
+  writeln(t, 'Pierwsza linia');
+  for i := 1 to 3 do writeln(t, i, ' ', i * 10);
+  write(t, 'bez konca');
+  close(t);
+  append(t);
+  writeln(t, ' linii');
+  for i := 1 to 200 do writeln(t, 'linia numer ', i:3, ' ', copy('abcdefghijklmnopqrstuvwxyz', 1, i mod 27));
+  close(t);
+  reset(t);
+  readln(t, s); writeln('[', s, ']');
+  suma := 0;
+  for i := 1 to 3 do begin read(t, a, b); readln(t); suma := suma + a + b end;
+  writeln('suma ', suma);
+  readln(t, s); writeln('[', s, ']');
+  n := 0;
+  while not eof(t) do begin readln(t, s); inc(n) end;
+  writeln('linii ', n, ' ostatnia [', s, '] ', eoln(t));
+  close(t);
+  assign(fo, 'osoby.dat');
+  rewrite(fo);
+  for i := 1 to 50 do begin str(i, o.imie); o.imie := 'Osoba' + o.imie; o.wiek := 20 + i; write(fo, o) end;
+  close(fo);
+  reset(fo);
+  writeln('osob ', filesize(fo));
+  seek(fo, 41); read(fo, o); writeln(o.imie, ' ', o.wiek, ' poz ', filepos(fo));
+  seek(fo, 2); o.wiek := 99; write(fo, o);
+  seek(fo, filesize(fo)); o.imie := 'Ostatni'; write(fo, o);
+  close(fo);
+  reset(fo);
+  writeln('osob ', filesize(fo));
+  seek(fo, 2); read(fo, o); writeln(o.imie, ' ', o.wiek);
+  seek(fo, 50); read(fo, o); writeln(o.imie, ' ', eof(fo));
+  close(fo);
+  assign(fb, 'test.txt');
+  reset(fb, 1);
+  longseek(fb, 0, 0, 16);
+  blockread(fb, buf, 4);
+  for i := 1 to 4 do write(chr(buf[i]));
+  writeln(' rozmiar ', filesize(fb));
+  reset(fb, 100);
+  blockread(fb, buf, 3, ile);
+  writeln('rekordow ', ile, ' ', chr(buf[1]), chr(buf[201]));
+  close(fb);
+  assign(t, 'brak.txt');
+  {$I-} reset(t); {$I+}
+  writeln('ioresult ', ioresult, ' ', ioresult);
+  assign(t, 'test.txt'); rename(t, 'nowy.txt');
+  assign(t, 'nowy.txt'); reset(t); readln(t, s); writeln(s); close(t);
+  erase(t);
+  {$I-} reset(t); {$I+} writeln('po erase ', ioresult);
+  reset(t);
+  writeln('tu nie dojdzie');
+end.",
+        "",
+    );
+    assert_eq!(
+        out,
+        "[Pierwsza linia]\nsuma 66\n[bez konca linii]\nlinii 200 ostatnia [linia numer 200 abcdefghijk] TRUE\n\
+         osob 50\nOsoba42 62 poz 42\nosob 51\nOsoba42 99\nOstatni TRUE\n1 10 rozmiar 6272\nrekordow 3 Pe\n\
+         ioresult 2 0\nPierwsza linia\npo erase 2\n\nBlad wykonania 2 (brak pliku)\n"
+    );
+}
+
+#[test]
+fn text_file_on_disk_and_write_errors() {
+    let com = compile(
+        "var t: text; i: integer;
+begin
+  {$I-} close(t); {$I+}
+  writeln('zamkniety: ', ioresult);
+  assign(t, 'lista.txt');
+  rewrite(t);
+  for i := 1 to 3 do writeln(t, 'wiersz ', i);
+  close(t);
+  reset(t);
+  writeln(t, 'x');
+end.",
+    )
+    .unwrap();
+    let (out, mut img) = run_disk(&[("PROG.COM", &com)], "PROG\nTYPE LISTA.TXT\n", None);
+    let out = program_output(&out, "PROG") + &program_output(&out, "TYPE LISTA.TXT");
+    assert!(out.starts_with("zamkniety: 103\n"), "{out}");
+    assert!(out.ends_with("\nBlad wykonania 105 (plik nie jest otwarty do zapisu)\nwiersz 1\nwiersz 2\nwiersz 3\n"), "{out}");
+    // na dysku: CR LF i znak konca ^Z, reszta rekordu tez ^Z
+    let data = disk_file(&mut img, "LISTA.TXT");
+    assert_eq!(data.len(), 128);
+    assert!(data.starts_with(b"wiersz 1\r\nwiersz 2\r\nwiersz 3\r\n\x1a"));
+    assert!(data[30..].iter().all(|&b| b == 0x1a));
+}
+
+#[test]
+fn clock_get_and_set() {
+    let com = compile(
+        "var r, m, d, dt, g, mi, s, s1: integer;
+begin
+  getdate(r, m, d, dt); gettime(g, mi, s, s1);
+  writeln(r, '-', m, '-', d, ' ', dt, ' ', g, ':', mi, ':', s, ' ', mem[$FF32] and 1);
+  setdate(2024, 2, 29); settime(23, 59, 58, 0);
+  delay(2500);
+  getdate(r, m, d, dt); gettime(g, mi, s, s1);
+  writeln(r, '-', m, '-', d, ' ', dt, ' ', g, ':', mi, ':', s);
+end.",
+    )
+    .unwrap();
+    // 2026-12-06 14:30:15 UTC (niedziela)
+    let (out, _) = run_disk(&[("PROG.COM", &com)], "PROG\n", Some(1_796_567_415));
+    assert_eq!(program_output(&out, "PROG"), "2026-12-6 0 14:30:15 1\n2024-3-1 5 0:0:0\n");
+}
+
+#[test]
+fn dbf_module_and_baza() {
+    let com = example_com_src(
+        "program DbTest;
+{$I dbf.inc}
+var db: TDbf; i: integer; s: string;
+begin
+  DbNowa(db);
+  DbPole(db, 'znak', 'C', 12, 0);
+  DbPole(db, 'data', 'D', 8, 0);
+  DbPole(db, 'mhz', 'N', 10, 5);
+  DbPole(db, 'ile', 'N', 5, 0);
+  DbPole(db, 'qsl', 'L', 1, 0);
+  if not DbUtworz(db, 'test.dbf') then writeln(DbBlad);
+  for i := 1 to 40 do begin
+    DbDopisz(db);
+    str(i, s);
+    DbUstaw(db, 'ZNAK', 'SP' + s + 'ABC');
+    DbUstaw(db, 'data', '20261206');
+    DbUstaw(db, 'mhz', '14.07400');
+    DbUstawLiczbe(db, 'ile', i * 100);
+    if odd(i) then DbUstaw(db, 'qsl', 'T') else DbUstaw(db, 'qsl', 'F');
+  end;
+  DbIdz(db, 3); DbUsun(db, true);
+  DbZamknij(db);
+  if not DbOtworz(db, 'BRAK.DBF') then writeln(DbBlad);
+  if not DbOtworz(db, 'TEST.DBF') then writeln(DbBlad);
+  writeln('rekordow ', db.liczba, ' pol ', db.ilePol, ' dlugosc ', db.dlRek);
+  for i := 1 to db.ilePol do write(db.pola[i].nazwa, ':', db.pola[i].typ, db.pola[i].dl, ' ');
+  writeln;
+  DbIdz(db, 40); writeln('[', DbCzytaj(db, 'znak'), '] ', DbCzytajLiczbe(db, 'ile'), ' ', DbCzytaj(db, 'mhz'));
+  DbIdz(db, 3); writeln(DbCzytaj(db, 'znak'), ' ', DbUsuniety(db));
+  DbZamknij(db);
+end.",
+    );
+    let baza = maszyna_asm::assemble_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/baza/baza.asm")).unwrap();
+    let (lo, hi) = baza.range().unwrap();
+    let baza = baza.image(lo, hi, 0);
+    let (out, mut img) = run_disk(
+        &[("PROG.COM", &com), ("BAZA.COM", &baza)],
+        "PROG\nBAZA TEST\nLIST NEXT 4\nGO 40\n? ZNAK, ILE * 2, MHZ\nQUIT\n",
+        Some(1_796_567_415),
+    );
+    assert_eq!(
+        program_output(&out, "PROG"),
+        "brak pliku BRAK.DBF\nrekordow 40 pol 5 dlugosc 37\nZNAK:C12 DATA:D8 MHZ:N10 ILE:N5 QSL:L1 \n[SP40ABC] 4000 14.07400\nSP3ABC TRUE\n"
+    );
+    let b = program_output(&out, "BAZA TEST");
+    assert!(b.contains("      3 *SP3ABC       06.12.2026   14.07400   300 .T.\n"), "{b}");
+    assert!(b.contains("SP40ABC"), "{b}");
+    assert!(b.contains("8000"), "{b}");
+    // nagłówek: dBASE III, data 2026-12-06, 40 rekordów, nagłówek 193 B, rekord 37 B
+    let d = disk_file(&mut img, "TEST.DBF");
+    assert_eq!(&d[..12], &[3, 126, 12, 6, 40, 0, 0, 0, 193, 0, 37, 0]);
+    assert_eq!(d[193 + 40 * 37], 0x1a);
+}
+
+/// Program z `{$I}` szukającym plików w sw/pascal.
+fn example_com_src(src: &str) -> Vec<u8> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sw/pascal");
+    let mut loader = |n: &str| -> Result<(String, String), String> {
+        let p = dir.join(n);
+        std::fs::read_to_string(&p).map(|t| (n.to_string(), t)).map_err(|e| e.to_string())
+    };
+    maszyna_pascal::compile("test.pas", src, &mut loader).unwrap_or_else(|e| panic!("{e}")).com
+}
+
+#[test]
+fn ham_radio_log() {
+    let com = example_com("log.pas");
+    let keys = "LOG\nsp9abc\njo90\n\
+        sp5xyz\n\n\n\n\nJan\nWarszawa\nko02\n\n\
+        N\nDL1ABC\n7.074\nft8\n-10\n-12\n\n\n\nfajne\n\
+        SP5XYZ\n123\n3.7\n\n57\n\n\n\n\n\n\
+        L\nS 5XY\nW\nU 2\nT\nDL1ABC\n\n\n\n\n\n\n\n\nE\nK\n\
+        LOG\nL 4\nK\n";
+    // 2026-12-06 14:30:15 UTC
+    let (out, mut img) = run_disk(&[("LOG.COM", &com)], keys, Some(1_796_567_415));
+    let log = program_output(&out, "LOG");
+    for s in [
+        "Nowy dziennik LOG.DBF\nSP9ABC, w dzienniku 0 QSO\nSP9ABC 14:30z> sp5xyz\n",
+        "Zapisano QSO nr 1: SP5XYZ 20m SSB\n",
+        "Zapisano QSO nr 2: DL1ABC 40m FT8\n",
+        "Juz bylo 1 QSO z SP5XYZ, ostatnie:\n   1 06.12 14:30 SP5XYZ       20m      14.200 SSB    59/59   Jan\n",
+        "Czestotliwosc MHz [7.074]: 123\nPoza pasmami amatorskimi\n",
+        "Imie [Jan]: \nQTH [Warszawa]: \nLokator [KO02]: \n",
+        "   2 06.12 14:30 DL1ABC       40m       7.074 FT8    -10/-12 \n",
+        "Znaleziono: 2\n",
+        "Lacznosci: 3\n   80m     1\n   40m     1\n   20m     1\n",
+        "Usunac (T/N) [N]: T\n",
+        "Zapisano QSO nr 4: DL1ABC 80m FT8\n",
+        "Zapisano 3 QSO do LOG.ADI\n",
+    ] {
+        assert!(log.contains(s), "brak: {s}\n{log}");
+    }
+    // po usunięciu QSO nr 2 znak DL1ABC nie jest powtórzeniem
+    assert!(!log.contains("Juz bylo 1 QSO z DL1ABC"), "{log}");
+    let again = &out[out.rfind("A>LOG\n").unwrap()..];
+    assert!(again.contains("SP9ABC, w dzienniku 4 QSO\n"), "{again}");
+    assert!(again.contains("   4 06.12 14:3"), "{again}");
+    let adi = String::from_utf8(psm::trim_text(disk_file(&mut img, "LOG.ADI"))).unwrap();
+    assert!(adi.contains("<ADIF_VER:5>3.1.4 <PROGRAMID:3>LOG <EOH>\r\n"), "{adi}");
+    assert!(adi.contains("<CALL:6>SP5XYZ <QSO_DATE:8>20261206 <TIME_ON:4>1430 <BAND:3>20m <FREQ:6>14.200 <MODE:3>SSB <RST_SENT:2>59 <RST_RCVD:2>59 <NAME:3>Jan <QTH:8>Warszawa <GRIDSQUARE:4>KO02 <STATION_CALLSIGN:6>SP9ABC <MY_GRIDSQUARE:4>JO90 <EOR>\r\n"), "{adi}");
+    assert!(!adi.contains("<COMMENT:5>fajne"), "{adi}");
+    assert_eq!(adi.matches("<EOR>").count(), 3);
+    assert_eq!(psm::trim_text(disk_file(&mut img, "LOG.CFG")), b"SP9ABC\r\nJO90\r\n");
+}
+
+#[test]
+fn function_called_as_procedure() {
+    let out = run(
+        "var n: integer;
+function Licz(k: integer): integer; begin n := n + k; Licz := n end;
+function Napis(s: string): string; begin n := n + length(s); Napis := s + s end;
+begin
+  n := 0;
+  Licz(5); Licz(10); Napis('abc');
+  writeln(n)
+end.",
+        "",
+    );
+    assert_eq!(out, "18\n");
 }

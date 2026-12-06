@@ -25,6 +25,8 @@ pub struct Pos {
 pub struct Token {
     pub tok: Tok,
     pub pos: Pos,
+    /// Stan `{$I+}` / `{$I-}` w tym miejscu (sprawdzanie błędów plików).
+    pub iochk: bool,
 }
 
 pub const KEYWORDS: &[&str] = &[
@@ -43,17 +45,18 @@ pub struct Lexer<'a> {
     loader: Loader<'a>,
     out: Vec<Token>,
     depth: u32,
+    iochk: bool,
 }
 
 impl<'a> Lexer<'a> {
     pub fn new(loader: Loader<'a>) -> Self {
-        Lexer { files: vec![], loader, out: vec![], depth: 0 }
+        Lexer { files: vec![], loader, out: vec![], depth: 0, iochk: true }
     }
 
     pub fn run(mut self, name: &str, src: &str) -> Result<(Vec<Token>, Vec<String>), Error> {
         self.file(name, src)?;
         let pos = self.out.last().map(|t| t.pos).unwrap_or_default();
-        self.out.push(Token { tok: Tok::Eof, pos });
+        self.out.push(Token { tok: Tok::Eof, pos, iochk: self.iochk });
         Ok((self.out, self.files))
     }
 
@@ -186,12 +189,20 @@ impl<'a> Lexer<'a> {
     }
 
     fn push(&mut self, tok: Tok, pos: Pos) {
-        self.out.push(Token { tok, pos });
+        self.out.push(Token { tok, pos, iochk: self.iochk });
     }
 
     fn directive(&mut self, d: &str, name: &str, pos: Pos) -> Result<(), Error> {
         let mut it = d.splitn(2, |c: char| c.is_whitespace());
         let cmd = it.next().unwrap_or("").to_ascii_uppercase();
+        // przełączniki: {$I-}, {$I+,R-}...
+        for sw in cmd.split(',') {
+            match sw {
+                "I+" => self.iochk = true,
+                "I-" => self.iochk = false,
+                _ => {}
+            }
+        }
         if cmd == "I" {
             let arg = it.next().unwrap_or("").trim();
             if arg.is_empty() {

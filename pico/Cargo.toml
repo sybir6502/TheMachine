@@ -19,6 +19,7 @@ rp2040-flash = "0.5"
 [build-dependencies]
 maszyna-asm = { path = "../crates/maszyna-asm" }
 maszyna-core = { path = "../crates/maszyna-core" }
+maszyna-pascal = { path = "../crates/maszyna-pascal" }
 
 [profile.release]
 opt-level = 3

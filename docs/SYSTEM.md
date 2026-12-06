@@ -61,7 +61,7 @@ Firmware Pico ma w bibliotece dysków we flashu dwa wbudowane dyski PS/M (obok d
 | dysk | rozmiar | pliki |
 |---|---|---|
 | `PSM` | 384 KB | `STAT.COM`, `PIP.COM`, `FORMAT.COM`, `DUMP.COM`, `HELLO.COM`, `BASIC.COM` |
-| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, przykładowa baza `KLIENCI.DBF` (dysk startowy z PS/M) |
+| `BAZA` | 256 KB | `BAZA.COM`, `STAT.COM`, `PIP.COM`, przykładowa baza `KLIENCI.DBF`, dziennik łączności `LOG.COM` (dysk startowy z PS/M) |
 
 W monitorze `B PSM` albo `B BAZA` podłącza dysk do napędu 0 i uruchamia z niego PS/M
 (`SERWER.COM` i `NET` nie są dołączone – Pico nie ma sieci). Inne dyski z biblioteki

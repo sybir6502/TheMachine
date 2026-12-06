@@ -1,5 +1,5 @@
 //! Przygotowuje dane do flasha: ROM monitora, dysk startowy z MASZYNA BASIC oraz dyski
-//! PS/M: systemowy (PSM) i z bazą danych (BAZA).
+//! PS/M: systemowy (PSM) i z bazą danych (BAZA) oraz dziennikiem łączności LOG.
 
 use maszyna_core::devices::psmfs;
 use std::path::{Path, PathBuf};
@@ -83,8 +83,23 @@ fn main() {
         BAZA_KB,
         &system,
         b"BAZA (Pico)",
-        &[("BAZA.COM", com("sw/baza/baza.asm")), ("STAT.COM", stat), ("PIP.COM", pip), ("KLIENCI.DBF", klienci())],
+        &[
+            ("BAZA.COM", com("sw/baza/baza.asm")),
+            ("LOG.COM", pascal(&root, "sw/pascal/log.pas")),
+            ("STAT.COM", stat),
+            ("PIP.COM", pip),
+            ("KLIENCI.DBF", klienci()),
+        ],
     );
+}
+
+/// Program w Pascalu skompilowany do .COM.
+fn pascal(root: &Path, file: &str) -> Vec<u8> {
+    let p = root.join(file);
+    for f in std::fs::read_dir(p.parent().unwrap()).unwrap() {
+        println!("cargo:rerun-if-changed={}", f.unwrap().path().display());
+    }
+    maszyna_pascal::compile_file(&p).unwrap_or_else(|e| panic!("{e}")).com
 }
 
 /// Rozmiary dysków PS/M – muszą się zgadzać z `pico/src/main.rs`.

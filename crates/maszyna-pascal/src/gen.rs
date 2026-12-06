@@ -750,7 +750,31 @@ impl Compiler {
             }
             Bi::ReadKey => self.emit("JSR RREADK"),
             Bi::KeyPressed => self.emit("JSR RKEYPR"),
-            Bi::Eoln => self.emit("JSR REOLN"),
+            Bi::Eoln if args.is_empty() => self.emit("JSR REOLN"),
+            Bi::Eoln => {
+                // linia pliku na chwilę w buforze klawiatury
+                self.gen(&args[0]);
+                self.emit("TFR D,X");
+                self.emit("PSHS X");
+                self.emit("JSR RINSW");
+                self.emit("JSR REOLN");
+                self.emit("PULS X");
+                self.emit("PSHS D");
+                self.emit("JSR RINSW");
+                self.emit("PULS D");
+            }
+            Bi::Eof | Bi::FileSize | Bi::FilePos => {
+                self.gen(&args[0]);
+                self.emit("TFR D,X");
+                let text = self.file_kind(args[0].ty) == Some(crate::compiler::FileKind::Text);
+                self.emit(match b {
+                    Bi::Eof if text => "JSR REOFT",
+                    Bi::Eof => "JSR REOFB",
+                    Bi::FileSize => "JSR RFSIZE",
+                    _ => "JSR RFPOS",
+                });
+            }
+            Bi::IOResult => self.emit("JSR RIORS"),
             Bi::MemAvail => self.emit("JSR RMEMAV"),
             Bi::MaxAvail => self.emit("JSR RMAXAV"),
             Bi::ParamCount => self.emit("JSR RPCOUNT"),

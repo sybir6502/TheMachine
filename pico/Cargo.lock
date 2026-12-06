@@ -264,6 +264,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "maszyna-pascal"
+version = "0.1.0"
+dependencies = [
+ "maszyna-asm",
+]
+
+[[package]]
 name = "maszyna-pico"
 version = "0.1.0"
 dependencies = [
@@ -272,6 +279,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "maszyna-asm",
  "maszyna-core",
+ "maszyna-pascal",
  "panic-halt",
  "rp-pico",
  "rp2040-flash",

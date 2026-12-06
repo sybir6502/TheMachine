@@ -40,6 +40,9 @@ pub struct Output {
 /// Biblioteka uruchomieniowa (asembler 6809).
 pub const RUNTIME: &str = include_str!("../rt/rt.asm");
 
+/// Część biblioteki dla plików (dołączana, gdy program ich używa).
+pub const RUNTIME_FILES: &str = include_str!("../rt/files.asm");
+
 /// Wczytywanie plików `{$I nazwa}`: zwraca (pełna nazwa, tekst) albo opis błędu.
 pub type FileLoader<'a> = &'a mut dyn FnMut(&str) -> Result<(String, String), String>;
 

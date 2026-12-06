@@ -257,6 +257,10 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
         }
     };
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
+    // zegar czasu rzeczywistego: czas UTC z komputera
+    if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        m.sys.timer.set_unix_time(d.as_secs());
+    }
     if let Some(u) = udp.as_mut() {
         m.sys.net.attach(u, UdpLink::random_id());
     }

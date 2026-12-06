@@ -23,7 +23,7 @@
 //! $FF08-$FF0B   R/W  MMU: numer strony fizycznej dla okien 0-3
 //! $FF10-$FF12        terminal (patrz devices::terminal)
 //! $FF20-$FF2B        dysk, 4 napędy (patrz devices::disk)
-//! $FF30-$FF31        zegar 50 Hz (patrz devices::timer)
+//! $FF30-$FF3A        zegar 50 Hz i zegar czasu rzeczywistego (patrz devices::timer)
 //! $FF40-$FF4C        karta graficzna (patrz devices::video)
 //! $FF60-$FF61        dźwięk zgodny z AY-3-8912: numer rejestru, wartość (patrz devices::sound)
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja

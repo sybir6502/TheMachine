@@ -191,6 +191,27 @@ Rozkazy i kody błędów opisuje [ARCHITEKTURA.md](ARCHITEKTURA.md#rejestry-io).
 | `$FF30` | R/W | zapis: b0 = przerwanie IRQ co tyknięcie; odczyt: b7 = było tyknięcie (odczyt kasuje), b0 = IRQ włączone |
 | `$FF31` | R | licznik tyknięć modulo 256 |
 
+### Zegar czasu rzeczywistego
+
+Data i godzina (UTC) liczone w cyklach procesora, od 2000-01-01 do 2135 roku. Reset Maszyny
+nie zmienia zegara. Na PC emulator ustawia go przy starcie z zegara komputera. Na Pico po
+włączeniu zasilania zegar nie jest ustawiony, więc trzeba go ustawić programem (np. LOG pyta
+o datę i godzinę).
+
+| adres | R/W | znaczenie |
+|---|---|---|
+| `$FF32` | R/W | zapis: 1 = zatrzaśnij bieżący czas w `$FF33-$FF3A`, 2 = ustaw zegar z `$FF33-$FF39`; odczyt: b0 = zegar ustawiony |
+| `$FF33` | R/W | sekunda 0-59 |
+| `$FF34` | R/W | minuta 0-59 |
+| `$FF35` | R/W | godzina 0-23 |
+| `$FF36` | R/W | dzień 1-31 |
+| `$FF37` | R/W | miesiąc 1-12 |
+| `$FF38-$FF39` | R/W | rok (starszy bajt pierwszy) |
+| `$FF3A` | R | dzień tygodnia (0 = niedziela) |
+
+Odczyt: zapisz 1 do `$FF32`, potem odczytaj rejestry (zatrzaśnięte, więc spójne).
+Ustawienie: zapisz 1 do `$FF32` (bieżące wartości), zmień wybrane rejestry, zapisz 2 do `$FF32`.
+
 ### Karta graficzna
 
 | adres | R/W | znaczenie |
@@ -223,8 +244,8 @@ pamięci ustawień (numer stacji, nazwa sieci) – [SIEC.md](SIEC.md#1-pamięć-
 ### Mapa całego obszaru I/O
 
 ```text
-$FF00-$FF03  system      $FF30-$FF31  zegar           $FF60-$FF61  dźwięk
-$FF04-$FF07  wolne       $FF32-$FF3F  wolne           $FF62-$FF6F  wolne
+$FF00-$FF03  system      $FF30-$FF3A  zegary          $FF60-$FF61  dźwięk
+$FF04-$FF07  wolne       $FF3B-$FF3F  wolne           $FF62-$FF6F  wolne
                                                       $FF70-$FF7C  sieć
                                                       $FF7D-$FF7F  wolne
 $FF08-$FF0B  MMU         $FF40-$FF4C  karta graficzna

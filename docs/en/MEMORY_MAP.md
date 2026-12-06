@@ -194,6 +194,27 @@ Commands and error codes are described in [ARCHITECTURE.md](ARCHITECTURE.md#io-r
 | `$FF30` | R/W | write: b0 = IRQ on every tick; read: b7 = tick occurred (cleared on read), b0 = IRQ enabled |
 | `$FF31` | R | tick counter modulo 256 |
 
+### Real-time clock
+
+The UTC date and time, counted in CPU cycles, from 2000-01-01 to the year 2135. A reset of
+the Machine does not change the clock. On the PC the emulator sets it at start from the
+computer's clock. On the Pico the clock is not set after power-on, so a program has to set
+it (for example LOG asks for the date and time).
+
+| address | R/W | meaning |
+|---|---|---|
+| `$FF32` | R/W | write: 1 = latch the current time into `$FF33-$FF3A`, 2 = set the clock from `$FF33-$FF39`; read: b0 = clock set |
+| `$FF33` | R/W | second 0-59 |
+| `$FF34` | R/W | minute 0-59 |
+| `$FF35` | R/W | hour 0-23 |
+| `$FF36` | R/W | day 1-31 |
+| `$FF37` | R/W | month 1-12 |
+| `$FF38-$FF39` | R/W | year (high byte first) |
+| `$FF3A` | R | day of the week (0 = Sunday) |
+
+To read: write 1 to `$FF32`, then read the registers (latched, so consistent).
+To set: write 1 to `$FF32` (current values), change some registers, write 2 to `$FF32`.
+
 ### Video card
 
 | address | R/W | meaning |
@@ -225,8 +246,8 @@ The sound chip registers are described in [ARCHITECTURE.md](ARCHITECTURE.md#soun
 ### Map of the whole I/O area
 
 ```text
-$FF00-$FF03  system      $FF30-$FF31  timer           $FF60-$FF61  sound
-$FF04-$FF07  free        $FF32-$FF3F  free            $FF62-$FF6F  free
+$FF00-$FF03  system      $FF30-$FF3A  clocks          $FF60-$FF61  sound
+$FF04-$FF07  free        $FF3B-$FF3F  free            $FF62-$FF6F  free
                                                       $FF70-$FF7C  network
                                                       $FF7D-$FF7F  free
 $FF08-$FF0B  MMU         $FF40-$FF4C  video card

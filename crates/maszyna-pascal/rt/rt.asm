@@ -19,6 +19,12 @@ RTICKS  EQU $FF31       ; licznik zegara 50 Hz
 ; ---------------------------------------------------------------------
 RSTART  STS RSAVES
         LDS #RTOP
+        LDD #0
+        STD ROUTF
+        STD RINF
+        STA RIORES
+        INCA
+        STA RIOCHK
         LDX #_GLOBS     ; zmienne globalne = 0
 RST1    CMPX #_GLEND
         BHS RST2
@@ -41,6 +47,8 @@ RERPTR  LDB #204
         BRA RERROR
 RERNUM  LDB #106
 RERROR  PSHS B
+        LDD #0          ; komunikat na ekran, nie do pliku
+        STD ROUTF
         JSR RWRLN
         LDX #RERMSG
         JSR RWRSTR0
@@ -69,7 +77,25 @@ RER3    JSR RWRLN
 
 RERMSG  FCB 15
         FCC "Blad wykonania "
-RERTAB  FCB 106
+RERTAB  FCB 2
+        FCC "(brak pliku)"
+        FCB 0
+        FCB 100
+        FCC "(odczyt za koncem pliku)"
+        FCB 0
+        FCB 101
+        FCC "(blad zapisu, dysk pelny?)"
+        FCB 0
+        FCB 103
+        FCC "(plik nie jest otwarty)"
+        FCB 0
+        FCB 104
+        FCC "(plik nie jest otwarty do odczytu)"
+        FCB 0
+        FCB 105
+        FCC "(plik nie jest otwarty do zapisu)"
+        FCB 0
+        FCB 106
         FCC "(zla liczba)"
         FCB 0
         FCB 200
@@ -184,7 +210,11 @@ RSH9    RTS
 ; ---------------------------------------------------------------------
 ; RWRCH: znak z B (zachowuje wszystkie rejestry)
 RWRCH   PSHS D,X,Y
-        TFR B,A
+        LDX ROUTF
+        BEQ RWC1
+        JSR RWRF
+        PULS D,X,Y,PC
+RWC1    TFR B,A
         LDB #2
         JSR RBDOS
         PULS D,X,Y,PC
@@ -290,7 +320,9 @@ RIT3    LDA ,U+
 ;  RLST: 0 = trzeba wczytac linie (readln tez czeka), 1 = linia w buforze,
 ;        2 = linia wykorzystana razem z koncem linii
 ; ---------------------------------------------------------------------
-RFETCH  LDX #RLBUF
+RFETCH  LDX RINF
+        LBNE RFETF
+        LDX #RLBUF
         LDA #126
         STA ,X
         LDB #10
@@ -318,9 +350,17 @@ RLPTR   LDX #RLBUF+2
 RRDINT  BSR RNEED
         BSR RLPTR
         BNE RRI2
-        LDA #2          ; koniec linii: nastepna
+        LDX RINF        ; koniec pliku: 0
+        BEQ RRI1
+        TST FFEOF,X
+        BNE RRIZ
+        TST RIORES
+        BNE RRIZ
+RRI1    LDA #2          ; koniec linii: nastepna
         STA RLST
         BRA RRDINT
+RRIZ    LDD #0
+        RTS
 RRI2    LDA ,X
         CMPA #' '
         BNE RRI3
@@ -1180,3 +1220,58 @@ RGOTOXY LDB #27
         JMP RWRCH
 RWRNUM  LDX #0
         JMP RWRINT
+
+
+; ---------------------------------------------------------------------
+;  Zegar czasu rzeczywistego ($FF32: 1 = zatrzasnij, 2 = ustaw;
+;  $FF33 s, $FF34 min, $FF35 godz, $FF36 dzien, $FF37 mies, $FF38-39 rok)
+; ---------------------------------------------------------------------
+RRTC    EQU $FF32
+; GetDate(var r, m, d, dt): stos 2 dt, 4 d, 6 m, 8 r (adresy)
+RGETD   LDA #1
+        STA RRTC
+        LDD RRTC+6
+        STD [8,S]
+        CLRA
+        LDB RRTC+5
+        STD [6,S]
+        LDB RRTC+4
+        STD [4,S]
+        LDB RRTC+8
+        STD [2,S]
+        RTS
+; GetTime(var g, m, s, s100): stos 2 s100, 4 s, 6 m, 8 g
+RGETT   LDA #1
+        STA RRTC
+        CLRA
+        LDB RRTC+3
+        STD [8,S]
+        LDB RRTC+2
+        STD [6,S]
+        LDB RRTC+1
+        STD [4,S]
+        CLRB
+        STD [2,S]
+        RTS
+; SetDate(r, m, d): stos 2 d, 4 m, 6 r
+RSETD   LDA #1
+        STA RRTC
+        LDD 6,S
+        STD RRTC+6
+        LDB 5,S
+        STB RRTC+5
+        LDB 3,S
+        STB RRTC+4
+        BRA RSETT9
+; SetTime(g, m, s, s100): stos 2 s100, 4 s, 6 m, 8 g
+RSETT   LDA #1
+        STA RRTC
+        LDB 9,S
+        STB RRTC+3
+        LDB 7,S
+        STB RRTC+2
+        LDB 5,S
+        STB RRTC+1
+RSETT9  LDA #2
+        STA RRTC
+        RTS
