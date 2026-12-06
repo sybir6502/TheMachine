@@ -36,6 +36,7 @@ The example programs are in `sw/pascal/`:
 | `hanoi.pas` | towers of Hanoi: recursion, `char` parameters |
 | `notes.pas` | notebook: a linked list on the heap (`new`/`dispose`), records, `case` on characters, `val`, `pos` |
 | `dbf.inc` | a module for `.DBF` files (dBASE, compatible with the BAZA program), included with `{$I dbf.inc}` |
+| `ft817.inc` | Yaesu FT-817 radio control over CAT (the AUX port): frequency, mode, PTT, S-meter |
 | `log.pas` | LOG – an amateur radio logbook on `.DBF` files with ADIF export ([LOG.md](LOG.md)) |
 
 ## 2. The language

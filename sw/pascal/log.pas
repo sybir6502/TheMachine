@@ -1,10 +1,12 @@
 { LOG - dziennik lacznosci krotkofalarskich dla PS/M.
   Lacznosci sa w pliku LOG.DBF (mozna go przegladac programem BAZA),
   eksport do LOG.ADI (ADIF) dla innych programow i serwisow (QRZ, LoTW, eQSL).
-  Czas UTC z zegara Maszyny. }
+  Czas UTC z zegara Maszyny. Radio Yaesu FT-817 podlaczone do portu AUX (CAT)
+  podaje czestotliwosc i emisje. }
 program Log;
 
 {$I dbf.inc}
+{$I ft817.inc}
 
 const
   PlikLogu = 'LOG.DBF';
@@ -20,6 +22,8 @@ var
   mojZnak, mojLokator: string[12];
   mhz, emisja: string[10];          { ostatnio uzywane }
   koniec: boolean;
+  catPredk: string[5];              { predkosc CAT: 4800, 9600, 38400; 0 = bez CAT }
+  catOk: boolean;                   { radio odpowiedzialo przy ostatniej probie }
   { skroty znakow z dziennika: szybkie sprawdzanie powtorzen (0 = usuniete) }
   skroty: array[1..MaxHasz] of integer;
 
@@ -145,25 +149,73 @@ begin
   rewrite(t);
   writeln(t, mojZnak);
   writeln(t, mojLokator);
+  writeln(t, catPredk);
   close(t)
+end;
+
+{ czestotliwosc bez zbednych zer: '14.07400' -> '14.074' }
+function KrotkoMHz(s: string): string;
+begin
+  if pos('.', s) > 0 then
+    while (s[length(s)] = '0') and (length(s) - pos('.', s) > 3) do s[0] := chr(length(s) - 1);
+  KrotkoMHz := s
+end;
+
+{ emisja z radia w postaci do dziennika }
+function EmisjaZRadia(e: string): string;
+begin
+  if (e = 'LSB') or (e = 'USB') then e := 'SSB'
+  else if e = 'CWR' then e := 'CW'
+  else if e = 'WFM' then e := 'FM'
+  else if (e = 'DIG') or (e = 'PKT') then begin
+    { emisja cyfrowa: zostaje ostatnio wpisana (FT8, RTTY...), jesli byla cyfrowa }
+    if (emisja <> 'SSB') and (emisja <> 'CW') and (emisja <> 'AM') and (emisja <> 'FM') then e := emisja
+  end;
+  EmisjaZRadia := e
+end;
+
+{ czestotliwosc i emisja z radia do mhz i emisja }
+procedure CzytajRadio;
+var m, e: string;
+begin
+  catOk := false;
+  if catPredk = '0' then exit;
+  if CatCzytaj(m, e) then begin
+    catOk := true;
+    mhz := KrotkoMHz(m);
+    if e <> '' then emisja := EmisjaZRadia(e)
+  end
+end;
+
+procedure UstawCat;
+begin
+  if catPredk = '9600' then CatPredkosc(Cat9600)
+  else if catPredk = '38400' then CatPredkosc(Cat38400)
+  else CatPredkosc(Cat4800)
 end;
 
 procedure Konfiguracja(zmien: boolean);
 var t: text;
 begin
-  mojZnak := ''; mojLokator := '';
+  mojZnak := ''; mojLokator := ''; catPredk := '4800';
   assign(t, PlikKonf);
   {$I-} reset(t); {$I+}
   if ioresult = 0 then begin
     readln(t, mojZnak);
     readln(t, mojLokator);
+    if not eof(t) then readln(t, catPredk);
     close(t)
   end;
   if zmien or (mojZnak = '') then begin
     mojZnak := Wielkie(Pytaj('Twoj znak', mojZnak));
     mojLokator := Wielkie(Pytaj('Twoj lokator', mojLokator));
+    if CatJest then
+      repeat
+        catPredk := Pytaj('CAT: predkosc jak w menu radia (4800, 9600, 38400; 0 - bez CAT)', catPredk)
+      until (catPredk = '0') or (catPredk = '4800') or (catPredk = '9600') or (catPredk = '38400');
     ZapiszKonfiguracje
-  end
+  end;
+  UstawCat
 end;
 
 procedure OtworzLog;
@@ -237,6 +289,7 @@ begin
       end
     end;
   imie := ''; qth := ''; lok := '';
+  CzytajRadio;
   if ile > 0 then begin
     writeln('Juz bylo ', ile, ' QSO z ', znak, ', ostatnie:');
     DbIdz(db, ostatni);
@@ -392,6 +445,31 @@ begin
     if ile[j] > 0 then writeln(Pasma[j]:6, ile[j]:6)
 end;
 
+{ R - stan radia, R 7.074 - przestrojenie, R CW - zmiana emisji }
+procedure Radio(arg: string);
+var s: integer;
+begin
+  if catPredk = '0' then begin writeln('CAT wylaczony (C - konfiguracja)'); exit end;
+  arg := Wielkie(arg);
+  if arg <> '' then begin
+    if arg[1] in ['0'..'9'] then begin
+      if Pasmo(arg) = '' then writeln('Poza pasmami amatorskimi')
+      else if not CatUstawMHz(arg) then writeln('Zla czestotliwosc')
+    end else begin
+      if arg = 'SSB' then
+        if Liczba(copy(mhz, 1, pos('.', mhz + '.') - 1)) < 10 then arg := 'LSB' else arg := 'USB';
+      if not CatUstawEmisje(arg) then writeln('Emisje radia: LSB USB CW CWR AM FM DIG PKT')
+    end
+  end;
+  CzytajRadio;
+  if not catOk then begin writeln('Radio nie odpowiada'); exit end;
+  write(mhz, ' MHz ', Pasmo(mhz), ' ', emisja);
+  s := CatSMetr;
+  if s >= 0 then
+    if s <= 9 then write('  S', s) else write('  S9+', (s - 9) * 10);
+  writeln
+end;
+
 procedure Pomoc;
 begin
   writeln('ZNAK      - nowe QSO z tym znakiem (np. SP5XYZ)');
@@ -402,7 +480,8 @@ begin
   writeln('E         - eksport do ', PlikAdif, ' (ADIF)');
   writeln('W         - statystyka pasm');
   writeln('Z         - ustaw date i godzine UTC');
-  writeln('C         - twoj znak i lokator');
+  writeln('R [MHz|emisja] - radio: stan, przestrojenie, emisja (CAT)');
+  writeln('C         - twoj znak, lokator i predkosc CAT');
   writeln('K         - koniec')
 end;
 
@@ -417,9 +496,14 @@ begin
   if not ZegarUstawiony then UstawZegar;
   mhz := '14.200'; emisja := 'SSB';
   writeln(mojZnak, ', w dzienniku ', db.liczba, ' QSO');
+  CzytajRadio;
+  if catOk then writeln('Radio: ', mhz, ' MHz ', emisja);
   koniec := false;
   repeat
-    write(mojZnak, ' ', copy(CzasTeraz, 1, 2), ':', copy(CzasTeraz, 3, 2), 'z> ');
+    if catOk then CzytajRadio;
+    write(mojZnak, ' ', copy(CzasTeraz, 1, 2), ':', copy(CzasTeraz, 3, 2), 'z');
+    if catOk then write(' ', mhz, ' ', emisja);
+    write('> ');
     readln(linia);
     linia := DbBezSpacji(linia);
     p := pos(' ', linia);
@@ -442,6 +526,7 @@ begin
         'W': Statystyka;
         'Z': UstawZegar;
         'C': Konfiguracja(true);
+        'R': Radio(arg);
         'K', 'Q': koniec := true;
         '?', 'H', 'P': Pomoc;
       else

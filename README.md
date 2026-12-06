@@ -204,7 +204,8 @@ maszyna run --disk psm                   # in the monitor: B
 
 Details: [docs/en/SYSTEM.md](docs/en/SYSTEM.md), the database: [docs/en/BAZA.md](docs/en/BAZA.md),
 Pascal: [docs/en/PASCAL.md](docs/en/PASCAL.md). Written in Pascal: `LOG`, an amateur radio
-logbook on `.DBF` files with ADIF export ([docs/en/LOG.md](docs/en/LOG.md)).
+logbook on `.DBF` files with ADIF export and FT-817 radio control over CAT
+([docs/en/LOG.md](docs/en/LOG.md)).
 
 ### Raspberry Pi Pico
 
@@ -266,6 +267,7 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | run the machine; `--mhz 0` = full speed |
 | `maszyna run --video [--scale N]` | as above, with an image window (you can type in it too); `--png FILE` saves the last frame |
 | `maszyna run --sound [--wav FILE]` | with sound (needs `pacat`, `pw-cat` or `aplay`); `--wav` records the sound to a file |
+| `maszyna run --disk psm --aux PORT` | connect the Machine's AUX serial port: a serial port (`/dev/ttyUSB0`, Bluetooth `/dev/rfcomm0`, `COM5`), `tcp:HOST:PORT` or `ft817` (a radio simulator); used by LOG for CAT |
 | `maszyna run --station N --net NAME [--nvram FILE]` | save the station number and network name in the settings memory (kept after restart); `--net-port`, `--net-bcast` set the UDP port and broadcast address |
 | `maszyna asm file.asm [-o file.bin] [-l listing.txt]` | assemble a program |
 | `maszyna mkdisk disk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | create a (bootable) disk image anywhere |
@@ -329,7 +331,7 @@ docs/en/NES.md        NES games: the translator, the NES card, verification
 cargo test
 ```
 
-84 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
+86 tests: CPU instructions (flags, DAA, MUL, indexed modes, stack, interrupts, NMI, cycle
 counts, sieve of Eratosthenes), assembler encoding, and whole-machine tests (monitor,
 booting from disk, 256/512 KB banks, disk read and write, timer interrupts, the real-time clock calendar, BASIC: arrays,
 strings, disks, command history, graphics, sound; disk library, video modes, sound generator
@@ -347,7 +349,8 @@ REPLACE/LOCATE/PACK, .DBF files checked on the PC side and PC-made files read, a
 several extents, compacting the string heap), the Pascal compiler (programs run under PS/M:
 arithmetic, recursion and nested procedures, records, pointers and the heap, sets, strings,
 keyboard input, runtime and compile errors, the example programs, text, typed and untyped
-files, the clock, the dbf.inc module with BAZA reading its files, the LOG logbook), the Pico's built-in PS/M and BAZA disks
+files, the clock, the dbf.inc module with BAZA reading its files, the LOG logbook, FT-817 CAT on a simulated
+radio), the Pico's built-in PS/M and BAZA disks
 (`B PSM` / `B BAZA` from the monitor, refreshing system and files after a firmware update
 while keeping user files), and breaking a program with Ctrl+B,
 continuing it and scrolling with the arrow keys in the monitor.
@@ -571,7 +574,8 @@ maszyna run --disk psm                   # w monitorze: B
 
 Szczegóły: [docs/SYSTEM.md](docs/SYSTEM.md), baza danych: [docs/BAZA.md](docs/BAZA.md),
 Pascal: [docs/PASCAL.md](docs/PASCAL.md). W Pascalu napisany jest `LOG` – dziennik łączności
-krótkofalarskich na plikach `.DBF` z eksportem ADIF ([docs/LOG.md](docs/LOG.md)).
+krótkofalarskich na plikach `.DBF` z eksportem ADIF i sterowaniem radiem FT-817 przez CAT
+([docs/LOG.md](docs/LOG.md)).
 
 ### Raspberry Pi Pico
 
@@ -632,6 +636,7 @@ Deasembler (`U adres [ile]`) pokazuje rozkazy od podanego adresu; `U` bez adresu
 | `maszyna run [--disk P] [--ram KB] [--mhz N] [--rom P] [--trace]` | uruchom Maszynę; `--mhz 0` = maksymalna prędkość |
 | `maszyna run --video [--scale N]` | jak wyżej, z oknem obrazu (można w nim też pisać); `--png PLIK` zapisuje ostatnią klatkę |
 | `maszyna run --sound [--wav PLIK]` | z dźwiękiem (wymaga `pacat`, `pw-cat` lub `aplay`); `--wav` nagrywa dźwięk do pliku |
+| `maszyna run --disk psm --aux PORT` | podłącz port szeregowy AUX Maszyny: port komputera (`/dev/ttyUSB0`, Bluetooth `/dev/rfcomm0`, `COM5`), `tcp:HOST:PORT` albo `ft817` (symulator radia); z niego korzysta CAT w LOG |
 | `maszyna run --station N --net NAZWA [--nvram PLIK]` | zapisz numer stacji i nazwę sieci w pamięci ustawień (pamiętane po restarcie); `--net-port`, `--net-bcast` – port UDP i adres rozgłoszeń |
 | `maszyna asm plik.asm [-o plik.bin] [-l listing.txt]` | asembluj program |
 | `maszyna mkdisk dysk.img [--size KB] [--label T] [--boot prog.asm] [--force]` | utwórz (startowy) obraz dysku w dowolnym miejscu |
@@ -694,7 +699,7 @@ docs/en/              angielskie wersje dokumentów
 cargo test
 ```
 
-84 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
+86 testów: rozkazy CPU (flagi, DAA, MUL, tryby indeksowe, stos, przerwania, NMI, liczba cykli,
 sito Eratostenesa), kodowanie w assemblerze oraz testy całej Maszyny (monitor, start z dysku,
 banki 256/512 KB, zapis i odczyt dysku, przerwania zegara, kalendarz zegara czasu rzeczywistego, BASIC: tablice, teksty, dyski,
 historia poleceń, grafika, dźwięk; biblioteka dysków, tryby karty graficznej, generator
@@ -712,7 +717,7 @@ REPLACE/LOCATE/PACK, pliki .DBF sprawdzane po stronie PC i pliki z PC czytane pr
 plik wieloczęściowy, upakowanie sterty napisów), kompilator Pascala (programy uruchamiane
 w PS/M: arytmetyka, rekurencja i procedury zagnieżdżone, rekordy, wskaźniki i sterta, zbiory,
 napisy, czytanie z klawiatury, błędy wykonania i kompilacji, programy przykładowe, pliki
-tekstowe, typowane i bez typu, zegar, moduł dbf.inc z plikami czytanymi przez BAZA, dziennik LOG), wbudowane dyski PS/M i BAZA z Pico
+tekstowe, typowane i bez typu, zegar, moduł dbf.inc z plikami czytanymi przez BAZA, dziennik LOG, CAT FT-817 na symulatorze radia), wbudowane dyski PS/M i BAZA z Pico
 (`B PSM` / `B BAZA` w monitorze, odświeżanie systemu i plików po aktualizacji firmware
 z zachowaniem plików użytkownika) oraz przerwanie programu Ctrl+B, wznowienie
 i przewijanie strzałkami w monitorze.

@@ -18,6 +18,7 @@
 │                                  ├─ Video             ($FF40, obraz w stronie RAM)│
 │                                  ├─ Psg (AY-3-8912)   ($FF60, próbki dla platformy)│
 │                                  ├─ Nvram             ($FF52, pamięć ustawień)    │
+│                                  ├─ AuxPort           ($FF54, przez impl AuxLink) │
 │                                  ├─ NetController     ($FF70, przez impl NetLink) │
 │                                  └─ NesCard (PPU, APU, pady NES; gdy SYSCTL b1)   │
 └───────────────────────────────────────────────────────────────────────────────────┘
@@ -79,6 +80,7 @@ Program musi wtedy sam umieścić wektory przerwań pod `$FFF0-$FFFF`.
 | `$FF70-$FF7C` | R/W | kontroler sieci (UDP), patrz [SIEC.md](SIEC.md) |
 | `$FF50` | R | stan klawiszy do gier: b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja (1 = wciśnięty teraz) |
 | `$FF52-$FF53` | R/W | pamięć ustawień (64 B, nieulotna): numer bajtu, wartość; patrz [SIEC.md](SIEC.md) |
+| `$FF54-$FF56` | R/W | port szeregowy AUX: status, dane, prędkość; patrz [MAPA_PAMIECI.md](MAPA_PAMIECI.md#port-szeregowy-aux) |
 
 Rozkazy sektorowe (dotyczą wybranego napędu): `$00` zeruj wskaźnik bufora i błąd,
 `$01` czytaj do bufora, `$02` zapisz bufor, `$03` czytaj przez DMA, `$04` zapisz przez DMA.

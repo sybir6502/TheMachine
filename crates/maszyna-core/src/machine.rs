@@ -28,12 +28,14 @@
 //! $FF60-$FF61        dźwięk zgodny z AY-3-8912: numer rejestru, wartość (patrz devices::sound)
 //! $FF50 KEYS    R    stan klawiszy (wciśnięte teraz): b0 ←, b1 →, b2 ↑, b3 ↓, b4 spacja
 //! $FF52-$FF53        pamięć ustawień (numer stacji, nazwa sieci; patrz devices::nvram)
+//! $FF54-$FF56        port szeregowy AUX (patrz devices::aux)
 //! $FF70-$FF7C        kontroler sieci (patrz devices::net)
 //! $FE00-$FEFF        karta NES: port czasu (gdy SYSCTL b1 = 1; patrz devices::nes)
 //! $FF80-$FFBF        karta NES: rejestry PPU, APU, padów (gdy SYSCTL b1 = 1)
 //! ```
 
 use crate::bus::Bus;
+use crate::devices::aux::AuxPort;
 use crate::cpu::Cpu;
 use crate::devices::disk::{DiskAction, DiskController};
 use crate::devices::net::{NetCmd, NetController, MAX_DATA};
@@ -71,6 +73,8 @@ pub struct System<'a, T: Terminal, D: Storage> {
     /// Pamięć ustawień – jej zawartość nie zmienia się przy resecie.
     pub nvram: Nvram,
     pub net: NetController<'a>,
+    /// Port szeregowy AUX (np. CAT radia).
+    pub aux: AuxPort<'a>,
     /// Karta NES (grafika, dźwięk i pady NES; patrz [`crate::devices::nes`]).
     #[cfg(feature = "nes")]
     pub nes: crate::devices::nes::NesCard,
@@ -123,6 +127,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
         self.terminal.reset();
         self.disk.reset();
         self.timer.reset();
+        self.aux.reset();
         self.video.reset();
         self.sound.reset();
         self.nvram.reset();
@@ -204,6 +209,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x40..=0x4F => self.video.read(off - 0x40),
             0x50 => self.keys,
             0x52..=0x53 => self.nvram.read(off - 0x52),
+            0x54..=0x56 => self.aux.read(off - 0x54),
             0x60..=0x6F => self.sound.read(off - 0x60),
             0x70..=0x7F => self.net.read(off - 0x70),
             _ => 0xFF,
@@ -263,6 +269,7 @@ impl<'a, T: Terminal, D: Storage> System<'a, T, D> {
             0x30..=0x3F => self.timer.write(off - 0x30, val),
             0x40..=0x4F => self.video.write(off - 0x40, val),
             0x52..=0x53 => self.nvram.write(off - 0x52, val),
+            0x54..=0x56 => self.aux.write(off - 0x54, val),
             0x60..=0x6F => self.sound.write(off - 0x60, val),
             0x70..=0x7F => match self.net.write(off - 0x70, val) {
                 NetCmd::None => {}
@@ -375,6 +382,7 @@ impl<'a, T: Terminal, D: Storage> Machine<'a, T, D> {
                 sound: Psg::new(clock_hz),
                 nvram: Nvram::new(),
                 net: NetController::new(),
+                aux: AuxPort::new(),
                 #[cfg(feature = "nes")]
                 nes: crate::devices::nes::NesCard::new(),
                 keys: 0,

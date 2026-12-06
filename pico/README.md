@@ -136,6 +136,17 @@ picocom -b 115200 /dev/ttyUSB0
 Stary terminal lub port COM (±12 V) wymaga konwertera na układzie MAX3232 –
 bezpośrednie połączenie uszkodzi Pico.
 
+## Port AUX (CAT radia)
+
+Port szeregowy AUX Maszyny (`$FF54`) to UART1: **GP4 (nóżka 6) – TX**, **GP5 (nóżka 7) – RX**,
+masa np. na nóżce 8. Prędkość ustawia program (LOG: 4800, 9600 albo 38400 b/s, jak CAT RATE
+w menu radia). Poziomy 3,3 V, jak na konsoli.
+
+Do FT-817 przez Bluetooth potrzebny jest moduł Bluetooth z profilem SPP, który sam łączy się
+z interfejsem radia (np. HC-05 w trybie master, sparowany z nim), podłączony do GP4/GP5.
+Kablem: gniazdo ACC radia ma sygnały TTL 5 V, więc linię RX Pico trzeba zabezpieczyć
+dzielnikiem (np. 1 kΩ / 2 kΩ).
+
 ## Budowanie
 
 ```bash
@@ -155,7 +166,9 @@ Z narzędziem `elf2uf2-rs` (`cargo install elf2uf2-rs`) i Pico w trybie BOOTSEL
 Firmware for the Raspberry Pi Pico / Pico H (RP2040): 128 KB of Machine RAM, the same 8 KB
 monitor ROM, a USB serial terminal and at the same time a UART console on GP0 (TX) / GP1 (RX),
 115200 baud 8N1, 3.3 V levels (not RS-232 – an old terminal or COM port needs a MAX3232
-converter), a 1.5 MB disk library in flash, Ctrl+B to break a program and `C` to continue. No video, sound or network on the Pico H.
+converter), the Machine's AUX serial port (radio CAT) on UART1, GP4 (TX) / GP5 (RX), 3.3 V
+(a Bluetooth radio interface needs an SPP module such as an HC-05 in master mode; the
+FT-817 ACC socket is 5 V TTL, so protect RX with a divider), a 1.5 MB disk library in flash, Ctrl+B to break a program and `C` to continue. No video, sound or network on the Pico H.
 
 Flashing: hold **BOOTSEL**, plug in USB, release; copy `maszyna-pico.uf2` to the **RPI-RP2**
 drive; open the port, e.g. `picocom /dev/ttyACM0`. The Machine starts at power-up; when the USB

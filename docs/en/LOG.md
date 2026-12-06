@@ -4,10 +4,11 @@ LOG is a contact (QSO) logbook for PS/M, written in the Machine's Pascal
 ([PASCAL.md](PASCAL.md)). It keeps contacts in `LOG.DBF`, a dBASE file, so they can also be
 browsed, searched and corrected with BAZA ([BAZA.md](BAZA.md)). It exports the log to an
 ADIF file, which other programs and services read (QRZ.com, LoTW, eQSL, Club Log). The time
-of a contact comes from the Machine's clock (UTC).
+of a contact comes from the Machine's clock (UTC), and the frequency and mode can come from an
+FT-817 radio over CAT.
 
 The program and its messages are in Polish. Source: `sw/pascal/log.pas`. It uses the
-`sw/pascal/dbf.inc` module.
+`sw/pascal/dbf.inc` and `sw/pascal/ft817.inc` modules.
 
 ## Running it
 
@@ -66,7 +67,8 @@ Juz bylo 1 QSO z SP5XYZ, ostatnie:
 | `E` | export to `LOG.ADI` (ADIF) |
 | `W` | statistics: contacts per band |
 | `Z` | set the UTC date and time |
-| `C` | change your callsign and locator |
+| `R [MHz\|mode]` | the radio over CAT (below) |
+| `C` | change your callsign, locator and CAT speed |
 | `K`, `Q` | quit |
 | `?`, `H`, `P` | help |
 
@@ -110,10 +112,53 @@ written as `MODE` `SSB` with a `SUBMODE`, and `CWR` as `CW`. Every contact also 
   3000. Beyond that LOG compares by reading records from disk, which takes longer.
 - `LOG.DBF`, `LOG.CFG` and `LOG.ADI` are on the current disk.
 
-## Plans
+## Radio control over CAT (FT-817)
 
-The next stage is radio control over CAT (starting with the Yaesu FT-817): reading the
-frequency and mode from the radio while logging, and tuning the radio from the log. The
-Machine will get a serial port. On the PC the emulator will connect it over TCP to a
-WiFi↔serial bridge (an ESP8285 module at the radio's ACC socket) or to the computer's serial
-port. On the Pico the port will go to a UART.
+LOG reads the frequency and mode from a Yaesu FT-817 (also FT-818, FT-857, FT-897) and
+tunes it with the `R` command. The radio is connected to the Machine's AUX serial port. The
+CAT code is the `sw/pascal/ft817.inc` module, which other Pascal programs can use too
+([PASCAL.md](PASCAL.md)).
+
+**A Bluetooth interface on the PC.** Pair the Bluetooth interface plugged into the radio's
+ACC socket with the computer. It then shows up as a serial port:
+
+- Linux: `sudo rfcomm bind 0 AA:BB:CC:DD:EE:FF` (the interface address from
+  `bluetoothctl devices`) creates `/dev/rfcomm0`;
+- Windows: after pairing the interface gets a `COMx` port (Settings → Bluetooth → More
+  Bluetooth options → COM Ports, the "outgoing" port).
+
+Then:
+
+```bash
+maszyna run --disk psm --aux /dev/rfcomm0      # Windows: --aux COM5
+```
+
+**A cable** (a USB-UART adapter to the ACC socket): `--aux /dev/ttyUSB0`. **A WiFi↔serial
+bridge** (for example on an ESP8266/ESP8285): `--aux tcp:192.168.1.50:23`. **No radio:**
+`--aux ft817` starts an FT-817 simulator (14.200 MHz USB, S9 at start).
+
+On the Pico the AUX port is UART1 (GP4, GP5, [pico/README.md](../../pico/README.md)).
+
+Set the CAT speed in LOG with `C`. It must match CAT RATE in the radio's menu (4800, 9600 or
+38400; FT-817: menu 14). With a Bluetooth interface, the speed between the interface and the
+radio is what counts. LOG asks for the speed only when the AUX port is connected. `0` turns
+CAT off.
+
+When the radio answers:
+
+- LOG prints `Radio: 14.200 MHz SSB` at start, and the prompt shows the current frequency and
+  mode: `SP9ABC 14:30z 7.074 CW> `;
+- the frequency and mode from the radio are the defaults for a new contact (just press Enter);
+- modes from the radio are turned into log names: LSB and USB become SSB, CWR becomes CW and
+  WFM becomes FM. For DIG and PKT the last digital mode typed in (such as FT8) stays; if there
+  was none, DIG is logged.
+
+| command | what it does |
+|---|---|
+| `R` | radio status: frequency, band, mode, S-meter |
+| `R 7.074` | tune the radio (amateur bands only) |
+| `R CW` | change the mode (LSB, USB, CW, CWR, AM, FM, DIG, PKT; SSB = LSB below 10 MHz, USB above) |
+
+If the radio does not answer within 0.5 s (switched off, wrong speed), LOG carries on without
+it and tries again at the next contact or `R` command. The emulator must run at its normal
+clock rate then: with `--mhz 0` the wait for the radio's answer is too short.

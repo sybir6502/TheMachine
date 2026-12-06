@@ -4,9 +4,10 @@ LOG to dziennik łączności (QSO) dla PS/M, napisany w Pascalu Maszyny
 ([PASCAL.md](PASCAL.md)). Łączności trzyma w pliku `LOG.DBF` w formacie dBASE, więc można je
 też przeglądać, szukać i poprawiać programem BAZA ([BAZA.md](BAZA.md)). Eksportuje dziennik
 do pliku ADIF, który czytają inne programy i serwisy (QRZ.com, LoTW, eQSL, Club Log).
-Czas łączności bierze z zegara Maszyny (UTC).
+Czas łączności bierze z zegara Maszyny (UTC), a częstotliwość i emisję może brać z radia
+FT-817 przez CAT.
 
-Źródło: `sw/pascal/log.pas`. Korzysta z modułu `sw/pascal/dbf.inc`.
+Źródło: `sw/pascal/log.pas`. Korzysta z modułów `sw/pascal/dbf.inc` i `sw/pascal/ft817.inc`.
 
 ## Uruchomienie
 
@@ -65,7 +66,8 @@ Juz bylo 1 QSO z SP5XYZ, ostatnie:
 | `E` | eksport do `LOG.ADI` (ADIF) |
 | `W` | statystyka: liczba łączności na każdym paśmie |
 | `Z` | ustawienie daty i godziny UTC |
-| `C` | zmiana własnego znaku i lokatora |
+| `R [MHz\|emisja]` | radio przez CAT (niżej) |
+| `C` | zmiana własnego znaku, lokatora i prędkości CAT |
 | `K`, `Q` | koniec |
 | `?`, `H`, `P` | pomoc |
 
@@ -109,10 +111,54 @@ zapisuje jako `MODE` `SSB` z `SUBMODE`, a `CWR` jako `CW`. Do każdej łącznoś
   3000. Dalsze łączności LOG porównuje, czytając rekordy z dysku, co trwa dłużej.
 - Pliki `LOG.DBF`, `LOG.CFG` i `LOG.ADI` leżą na bieżącym dysku.
 
-## Plany
+## Radio przez CAT (FT-817)
 
-Następny etap to sterowanie radiem przez CAT (na początek Yaesu FT-817): odczyt
-częstotliwości i emisji z radia przy wpisywaniu łączności, przestrajanie z dziennika. Maszyna
-dostanie port szeregowy. Na PC emulator połączy go przez TCP z mostkiem WiFi↔port szeregowy
-(moduł ESP8285 przy gnieździe ACC radia) albo z portem szeregowym komputera. Na Pico port
-będzie wyprowadzony na UART.
+LOG odczytuje z radia Yaesu FT-817 (także FT-818, FT-857, FT-897) częstotliwość i emisję,
+a poleceniem `R` przestraja je. Radio łączy się z portem szeregowym AUX Maszyny. Obsługę CAT
+zawiera moduł `sw/pascal/ft817.inc`, którego mogą używać też inne programy w Pascalu
+([PASCAL.md](PASCAL.md)).
+
+**Interfejs Bluetooth na PC.** Interfejs Bluetooth podłączony do gniazda ACC radia trzeba
+sparować z komputerem. Widać go wtedy jako port szeregowy:
+
+- Linux: `sudo rfcomm bind 0 AA:BB:CC:DD:EE:FF` (adres interfejsu z `bluetoothctl devices`)
+  tworzy `/dev/rfcomm0`;
+- Windows: po sparowaniu interfejs ma port `COMx` (Ustawienia → Bluetooth → Więcej opcji
+  Bluetooth → Porty COM, port „wychodzący”).
+
+Potem:
+
+```bash
+maszyna run --disk psm --aux /dev/rfcomm0      # Windows: --aux COM5
+```
+
+**Kabel** (przejściówka USB-UART do gniazda ACC): `--aux /dev/ttyUSB0`. **Mostek WiFi↔port
+szeregowy** (np. z ESP8266/ESP8285): `--aux tcp:192.168.1.50:23`. **Bez radia:** `--aux ft817`
+uruchamia symulator FT-817 (na start 14,200 MHz USB, S9).
+
+Na Pico port AUX to UART1 (GP4, GP5, [pico/README.md](../pico/README.md#port-aux-cat-radia)).
+
+Prędkość CAT ustawia się w LOG poleceniem `C`. Musi być taka sama jak CAT RATE w menu radia
+(4800, 9600 albo 38400; FT-817: menu 14). Dla interfejsu Bluetooth decyduje prędkość
+ustawiona między interfejsem a radiem. Pytanie o prędkość pojawia się tylko wtedy, gdy port
+AUX jest podłączony. `0` wyłącza CAT.
+
+Gdy radio odpowiada:
+
+- LOG przy starcie pisze `Radio: 14.200 MHz SSB`, a znak zachęty pokazuje bieżącą
+  częstotliwość i emisję: `SP9ABC 14:30z 7.074 CW> `;
+- przy nowej łączności częstotliwość i emisja z radia są wartościami domyślnymi (wystarczy
+  Enter);
+- emisje z radia są zamieniane na nazwy do dziennika: LSB i USB na SSB, CWR na CW, WFM na FM.
+  Przy DIG i PKT zostaje ostatnio wpisana emisja cyfrowa (np. FT8), a jeśli jej nie było,
+  wpisuje się DIG.
+
+| polecenie | działanie |
+|---|---|
+| `R` | stan radia: częstotliwość, pasmo, emisja, S-metr |
+| `R 7.074` | przestrojenie radia (tylko w pasmach amatorskich) |
+| `R CW` | zmiana emisji (LSB, USB, CW, CWR, AM, FM, DIG, PKT; SSB = LSB poniżej 10 MHz, wyżej USB) |
+
+Jeśli radio nie odpowie w ciągu 0,5 s (wyłączone, zła prędkość), LOG działa dalej bez niego
+i spróbuje ponownie przy następnej łączności albo poleceniu `R`. Emulator musi wtedy działać
+z normalnym taktowaniem: przy `--mhz 0` czas oczekiwania na odpowiedź radia jest za krótki.

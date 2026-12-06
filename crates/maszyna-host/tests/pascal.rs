@@ -1,7 +1,9 @@
 //! Testy kompilatora Pascala: programy kompilowane do .COM, uruchamiane w PS/M
 //! na emulatorze Maszyny; sprawdzany jest wypisany tekst.
 
+use maszyna_core::devices::aux::AuxLink;
 use maszyna_core::{Machine, RamDisk, StopReason};
+use maszyna_host::aux::Ft817Sim;
 use maszyna_host::psm::{self, PsmFs};
 use maszyna_host::term::ScriptTerminal;
 use maszyna_host::MONITOR_ROM;
@@ -26,6 +28,11 @@ fn run_com(com: &[u8], input: &str) -> String {
 /// Uruchamia PS/M z plikami na dysku; `keys` – polecenia po `A>`; `time` – zegar (Unix).
 /// Zwraca cały tekst z terminala i obraz dysku.
 fn run_disk(files: &[(&str, &[u8])], keys: &str, time: Option<u64>) -> (String, Vec<u8>) {
+    run_disk_aux(files, keys, time, None)
+}
+
+/// Jak `run_disk`, z czymś podłączonym do portu AUX (np. symulatorem radia).
+fn run_disk_aux(files: &[(&str, &[u8])], keys: &str, time: Option<u64>, aux: Option<&mut dyn AuxLink>) -> (String, Vec<u8>) {
     let mut img = vec![0u8; 256 * 1024];
     psm::format(&mut img, Some("Pascal")).unwrap();
     let mut fs = PsmFs::open(&mut img).unwrap();
@@ -37,6 +44,9 @@ fn run_disk(files: &[(&str, &[u8])], keys: &str, time: Option<u64>) -> (String, 
     let mut m = Machine::new(&mut ram, MONITOR_ROM, ScriptTerminal::new(&keys), RamDisk { data: &mut img }, 2_000_000);
     if let Some(t) = time {
         m.sys.timer.set_unix_time(t);
+    }
+    if let Some(l) = aux {
+        m.sys.aux.attach(l);
     }
     let r = m.run(2_000_000_000);
     let out = m.sys.terminal.host.output_text();
@@ -621,7 +631,7 @@ fn ham_radio_log() {
     assert!(adi.contains("<CALL:6>SP5XYZ <QSO_DATE:8>20261206 <TIME_ON:4>1430 <BAND:3>20m <FREQ:6>14.200 <MODE:3>SSB <RST_SENT:2>59 <RST_RCVD:2>59 <NAME:3>Jan <QTH:8>Warszawa <GRIDSQUARE:4>KO02 <STATION_CALLSIGN:6>SP9ABC <MY_GRIDSQUARE:4>JO90 <EOR>\r\n"), "{adi}");
     assert!(!adi.contains("<COMMENT:5>fajne"), "{adi}");
     assert_eq!(adi.matches("<EOR>").count(), 3);
-    assert_eq!(psm::trim_text(disk_file(&mut img, "LOG.CFG")), b"SP9ABC\r\nJO90\r\n");
+    assert_eq!(psm::trim_text(disk_file(&mut img, "LOG.CFG")), b"SP9ABC\r\nJO90\r\n4800\r\n");
 }
 
 #[test]
@@ -638,4 +648,62 @@ end.",
         "",
     );
     assert_eq!(out, "18\n");
+}
+
+#[test]
+fn ft817_cat() {
+    let com = example_com_src(
+        "{$I ft817.inc}
+var m, e: string;
+begin
+  writeln('jest ', CatJest);
+  if CatCzytaj(m, e) then writeln(m, ' ', e) else writeln('brak');
+  writeln(CatUstawMHz('7.074'), CatUstawEmisje('CW'), CatUstawMHz('7,07a'), CatUstawEmisje('XX'));
+  if CatCzytaj(m, e) then writeln(m, ' ', e);
+  CatUstawMHz('145,5');
+  CatPredkosc(Cat38400);
+  if CatCzytaj(m, e) then writeln(m, ' ', e);
+  writeln('S', CatSMetr);
+  CatPTT(true);
+  writeln('PTT ', CatOdp[0], ' S', CatSMetr);
+  CatPTT(false)
+end.",
+    );
+    let mut sim = Ft817Sim::new();
+    let (out, _) = run_disk_aux(&[("PROG.COM", &com)], "PROG\n", None, Some(&mut sim));
+    assert_eq!(program_output(&out, "PROG"), "jest TRUE\n14.20000 USB\nTRUETRUEFALSEFALSE\n7.07400 CW\n145.50000 CW\nS9\nPTT 0 S0\n");
+    assert_eq!(sim.log[1], [0x00, 0x70, 0x74, 0x00, 0x01]);
+    assert_eq!(sim.log[2], [0x02, 0, 0, 0, 0x07]);
+    assert!(!sim.ptt);
+    assert_eq!((sim.freq, sim.mode), (14_550_000, 2));
+    // bez radia: port niepodłączony, odczyt się nie udaje
+    let (out, _) = run_disk(&[("PROG.COM", &com)], "PROG\n", None);
+    assert!(program_output(&out, "PROG").starts_with("jest FALSE\nbrak\n"));
+}
+
+#[test]
+fn ham_radio_log_with_cat() {
+    let com = example_com("log.pas");
+    let keys = "LOG\nsp9abc\njo90\n9600\nR\nR 7.074\nR cw\nR 123\n\
+        sp5xyz\n\n\n\n\n\n\n\n\nR ssb\nK\n";
+    let mut sim = Ft817Sim::new();
+    sim.mode = 0x0A; // DIG
+    let (out, mut img) = run_disk_aux(&[("LOG.COM", &com)], keys, Some(1_796_567_415), Some(&mut sim));
+    let log = program_output(&out, "LOG");
+    for s in [
+        "CAT: predkosc jak w menu radia (4800, 9600, 38400; 0 - bez CAT) [4800]: 9600\n",
+        "Radio: 14.200 MHz DIG\n",
+        "SP9ABC 14:30z 14.200 DIG> R\n14.200 MHz 20m DIG  S9\n",
+        "SP9ABC 14:30z 14.200 DIG> R 7.074\n7.074 MHz 40m DIG  S9\n",
+        "> R cw\n7.074 MHz 40m CW  S9\n",
+        "> R 123\nPoza pasmami amatorskimi\n",
+        "SP9ABC 14:30z 7.074 CW> sp5xyz\nCzestotliwosc MHz [7.074]: \nEmisja (SSB, CW, FM, FT8...) [CW]: \nRST nadany [599]: ",
+        "Zapisano QSO nr 1: SP5XYZ 40m CW\n",
+        "> R ssb\n7.074 MHz 40m SSB  S9\n",
+    ] {
+        assert!(log.contains(s), "brak: {s}\n{log}");
+    }
+    assert_eq!(psm::trim_text(disk_file(&mut img, "LOG.CFG")), b"SP9ABC\r\nJO90\r\n9600\r\n");
+    drop(img);
+    assert_eq!((sim.freq, sim.mode), (707_400, 0)); // SSB poniżej 10 MHz: LSB
 }

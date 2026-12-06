@@ -2,6 +2,7 @@
 //! ROM monitora, dysk w pliku obrazu, terminal na stdin/stdout.
 
 pub mod audio;
+pub mod aux;
 pub mod disk;
 pub mod nesview;
 pub mod net;

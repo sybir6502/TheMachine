@@ -212,6 +212,20 @@ o datę i godzinę).
 Odczyt: zapisz 1 do `$FF32`, potem odczytaj rejestry (zatrzaśnięte, więc spójne).
 Ustawienie: zapisz 1 do `$FF32` (bieżące wartości), zmień wybrane rejestry, zapisz 2 do `$FF32`.
 
+### Port szeregowy AUX
+
+Port do urządzeń zewnętrznych, np. do sterowania radiem przez CAT
+([LOG.md](LOG.md), moduł `sw/pascal/ft817.inc`). Na PC emulator łączy go z portem
+szeregowym komputera, z połączeniem TCP albo z symulatorem radia (`maszyna run --aux`).
+Na Pico to UART1 na pinach GP4 (TX) i GP5 (RX). Odebrane bajty czekają w kolejce
+(64 bajty).
+
+| adres | R/W | znaczenie |
+|---|---|---|
+| `$FF54` | R/W | odczyt: b0 = bajt czeka, b1 = można wysyłać, b7 = port podłączony; zapis 1 = wyczyść odebrane |
+| `$FF55` | R/W | odczyt: odebrany bajt (zdejmuje go z kolejki); zapis: bajt do wysłania |
+| `$FF56` | R/W | prędkość w jednostkach 1200 b/s: 4 = 4800, 8 = 9600 (po starcie), 32 = 38400 |
+
 ### Karta graficzna
 
 | adres | R/W | znaczenie |
@@ -253,7 +267,7 @@ $FF0C-$FF0F  wolne       $FF4D-$FF4F  wolne
 $FF10-$FF12  terminal    $FF50        klawisze
 $FF13-$FF1F  wolne       $FF51        wolne
 $FF20-$FF2B  dysk        $FF52-$FF53  pamięć ustawień
-$FF2C-$FF2F  wolne       $FF54-$FF5F  wolne
+$FF2C-$FF2F  wolne       $FF54-$FF56  port AUX
 
 przy SYSCTL b1 = 1: $FE00-$FEFF port czasu karty NES, $FF80-$FFBF rejestry karty NES
 (PPU, sterowanie, APU i pady) – szczegóły w NES.md

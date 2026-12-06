@@ -36,6 +36,9 @@ UŻYCIE:
       --net-port N                 port UDP sieci (domyślnie 6809)
       --net-bcast ADRES            adres rozgłoszeń (domyślnie 255.255.255.255;
                                    kilka Maszyn na jednym komputerze: 127.255.255.255)
+      --aux PORT                   port szeregowy AUX Maszyny ($FF54): port komputera
+                                   (/dev/ttyUSB0, Bluetooth /dev/rfcomm0, COM5), tcp:HOST:PORT
+                                   albo ft817 (symulator radia do prób CAT)
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
   maszyna pascal PLIK.pas [-o PLIK.COM] [-l PLIK.asm]
@@ -171,7 +174,7 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--trace", "--video", "--sound"]);
     o.check(&[
         "--disk", "--mount", "--lib", "--ram", "--mhz", "--rom", "--trace", "--video", "--scale", "--png", "--sound", "--wav",
-        "--nvram", "--station", "--net", "--net-port", "--net-bcast",
+        "--nvram", "--station", "--net", "--net-port", "--net-bcast", "--aux",
     ])?;
     let ram_kb = o.get(&["--ram"])?.map(parse_num).transpose()?.unwrap_or(512);
     if ram_kb < 64 || ram_kb % 16 != 0 || ram_kb > 4096 {
@@ -256,7 +259,11 @@ fn cmd_run(args: &[String]) -> Result<u8, String> {
             None
         }
     };
+    let mut aux_link = o.get(&["--aux"])?.map(maszyna_host::aux::open).transpose()?;
     let mut m = Machine::new(&mut ram, &rom_data, term, lib, clock_hz);
+    if let Some(l) = aux_link.as_mut() {
+        m.sys.aux.attach(l.as_mut());
+    }
     // zegar czasu rzeczywistego: czas UTC z komputera
     if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
         m.sys.timer.set_unix_time(d.as_secs());

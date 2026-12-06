@@ -215,6 +215,19 @@ it (for example LOG asks for the date and time).
 To read: write 1 to `$FF32`, then read the registers (latched, so consistent).
 To set: write 1 to `$FF32` (current values), change some registers, write 2 to `$FF32`.
 
+### AUX serial port
+
+A port for external devices, for example controlling a radio over CAT
+([LOG.md](LOG.md), the `sw/pascal/ft817.inc` module). On the PC the emulator connects it to
+the computer's serial port, to a TCP connection or to a radio simulator (`maszyna run --aux`).
+On the Pico it is UART1 on pins GP4 (TX) and GP5 (RX). Received bytes wait in a 64-byte queue.
+
+| address | R/W | meaning |
+|---|---|---|
+| `$FF54` | R/W | read: b0 = a byte is waiting, b1 = ready to send, b7 = port connected; write 1 = discard received bytes |
+| `$FF55` | R/W | read: the received byte (removes it from the queue); write: a byte to send |
+| `$FF56` | R/W | speed in units of 1200 baud: 4 = 4800, 8 = 9600 (after start), 32 = 38400 |
+
 ### Video card
 
 | address | R/W | meaning |
@@ -255,7 +268,7 @@ $FF0C-$FF0F  free        $FF4D-$FF4F  free
 $FF10-$FF12  terminal    $FF50        keys
 $FF13-$FF1F  free        $FF51        free
 $FF20-$FF2B  disk        $FF52-$FF53  settings memory
-$FF2C-$FF2F  free        $FF54-$FF5F  free
+$FF2C-$FF2F  free        $FF54-$FF56  AUX port
 $FF20-$FF2B  disk
 $FF2C-$FF2F  free
 

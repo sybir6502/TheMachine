@@ -7,6 +7,8 @@
 //!   przy starcie), dyski PS/M: systemowy PSM i BAZA (start: `B PSM`, `B BAZA`
 //!   w monitorze) i dyski tworzone przez użytkownika (MKDISK w BASIC-u, FORMAT w PS/M);
 //!   zapisy są trwałe – trafiają do flasha po ok. 0,3 s bez kolejnych zapisów;
+//! * port szeregowy AUX Maszyny ($FF54, np. CAT radia): UART1 na pinach GP4 (TX) / GP5 (RX),
+//!   8N1, prędkość ustawia program (domyślnie 9600 b/s), poziomy 3,3 V;
 //! * Ctrl+B przerywa program (NMI), dioda na płytce świeci, gdy Maszyna działa.
 //!
 //! Brak obrazu i dźwięku (Pico H nie ma wyjścia wideo), sieć wyłączona.
@@ -15,13 +17,14 @@
 #![no_main]
 
 use embedded_hal::digital::OutputPin;
+use maszyna_core::devices::aux::AuxLink;
 use maszyna_core::devices::flashlib::BLOCK;
 use maszyna_core::{Builtin, Flash, FlashLibrary, Machine, Terminal};
 use panic_halt as _;
 use rp_pico::entry;
 use rp_pico::hal::fugit::RateExtU32;
 use rp_pico::hal::gpio::{FunctionUart, PullUp};
-use rp_pico::hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
+use rp_pico::hal::uart::{DataBits, Enabled, StopBits, UartConfig, UartDevice, UartPeripheral, ValidUartPinout};
 use rp_pico::hal::{self, pac, Clock};
 use usb_device::class_prelude::UsbBusAllocator;
 use usb_device::prelude::*;
@@ -215,7 +218,16 @@ fn main() -> ! {
     );
     let _ = disks.mount(0, b"BASIC");
     let term = PicoTerminal { input: Queue::new(), usb_out: Queue::new(), uart_out: Queue::new() };
+
+    // UART1 (port AUX): GP4 = TX, GP5 = RX
+    let aux_pins = (pins.gpio4.reconfigure::<FunctionUart, PullUp>(), pins.gpio5.reconfigure::<FunctionUart, PullUp>());
+    let aux_uart = UartPeripheral::new(pac.UART1, aux_pins, &mut pac.RESETS)
+        .enable(aux_config(9600), clocks.peripheral_clock.freq())
+        .unwrap();
+    let mut aux = PicoAux { uart: Some(aux_uart), clock: clocks.peripheral_clock.freq() };
+
     let mut m = Machine::new(ram, ROM, term, disks, CLOCK_HZ);
+    m.sys.aux.attach(&mut aux);
 
     // Maszyna rusza od razu po włączeniu zasilania (konsola na UART nie ma sygnału
     // „terminal otwarty”). Po otwarciu terminala na USB pojawia się podpowiedź.
@@ -279,6 +291,39 @@ fn main() -> ! {
                 }
                 Err(_) => break, // kolejka nadawcza UART pełna
             }
+        }
+    }
+}
+
+fn aux_config(baud: u32) -> UartConfig {
+    UartConfig::new(baud.Hz(), DataBits::Eight, None, StopBits::One)
+}
+
+/// Port AUX Maszyny na UART1.
+struct PicoAux<D: UartDevice, P: ValidUartPinout<D>> {
+    uart: Option<UartPeripheral<Enabled, D, P>>,
+    clock: hal::fugit::HertzU32,
+}
+
+impl<D: UartDevice, P: ValidUartPinout<D>> AuxLink for PicoAux<D, P> {
+    fn read(&mut self) -> Option<u8> {
+        let mut b = [0u8; 1];
+        match self.uart.as_mut()?.read_raw(&mut b) {
+            Ok(1) => Some(b[0]),
+            _ => None,
+        }
+    }
+
+    fn write(&mut self, byte: u8) {
+        if let Some(u) = self.uart.as_mut() {
+            u.write_full_blocking(&[byte]);
+        }
+    }
+
+    fn set_baud(&mut self, baud: u32) {
+        if let Some(u) = self.uart.take() {
+            let d = u.disable();
+            self.uart = d.enable(aux_config(baud), self.clock).ok();
         }
     }
 }

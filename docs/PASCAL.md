@@ -35,6 +35,7 @@ Przykłady w `sw/pascal/`:
 | `hanoi.pas` | wieże Hanoi: rekurencja, parametry `char` |
 | `notes.pas` | notatnik: lista na stercie (`new`/`dispose`), rekordy, `case` na znakach, `val`, `pos` |
 | `dbf.inc` | moduł do plików `.DBF` (dBASE, zgodnych z programem BAZA), dołączany przez `{$I dbf.inc}` |
+| `ft817.inc` | sterowanie radiem Yaesu FT-817 przez CAT (port AUX): częstotliwość, emisja, PTT, S-metr |
 | `log.pas` | LOG – dziennik łączności krótkofalarskich na plikach `.DBF`, eksport ADIF ([LOG.md](LOG.md)) |
 
 ## 2. Język

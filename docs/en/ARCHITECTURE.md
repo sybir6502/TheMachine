@@ -19,6 +19,7 @@
 │                                  ├─ Video             ($FF40, image in a RAM page)│
 │                                  ├─ Psg (AY-3-8912)   ($FF60, samples for host)   │
 │                                  ├─ Nvram             ($FF52, settings memory)    │
+│                                  ├─ AuxPort           ($FF54, via impl AuxLink)   │
 │                                  ├─ NetController     ($FF70, via impl NetLink)   │
 │                                  └─ NesCard (PPU, APU, NES pads; when SYSCTL b1)  │
 └───────────────────────────────────────────────────────────────────────────────────┘
@@ -78,6 +79,7 @@ The program must then provide its own interrupt vectors at `$FFF0-$FFFF`.
 | `$FF40-$FF4C` | | video, see below |
 | `$FF50` | R | key state for games: b0 ←, b1 →, b2 ↑, b3 ↓, b4 space (1 = held down now) |
 | `$FF52-$FF53` | R/W | settings memory (64 B, non-volatile): byte number, value; see [NETWORK.md](NETWORK.md) |
+| `$FF54-$FF56` | R/W | AUX serial port: status, data, speed; see [MEMORY_MAP.md](MEMORY_MAP.md#aux-serial-port) |
 | `$FF60` | R/W | sound: register number of the AY-3-8912-compatible chip (0-15) |
 | `$FF61` | R/W | sound: value of the selected register |
 | `$FF70-$FF7C` | R/W | network controller (UDP), see [NETWORK.md](NETWORK.md) |
