@@ -266,10 +266,35 @@ begin
     DbCzytaj(db, 'IMIE'))
 end;
 
-procedure NoweQSO(znak: string);
+function JestEmisja(e: string): boolean;
+begin
+  JestEmisja := (e = 'SSB') or (e = 'CW') or (e = 'FM') or (e = 'AM') or (e = 'FT8')
+    or (e = 'FT4') or (e = 'RTTY') or (e = 'PSK31') or (e = 'PSK') or (e = 'SSTV')
+    or (e = 'JT65') or (e = 'JS8') or (e = 'Q65') or (e = 'MSK144') or (e = 'OLIVIA')
+    or (e = 'MFSK') or (e = 'DIG') or (e = 'PKT') or (e = 'USB') or (e = 'LSB')
+    or (e = 'CWR') or (e = 'DMR') or (e = 'C4FM') or (e = 'DSTAR') or (e = 'FSK441')
+end;
+
+{ raport: 1-3 cyfry, moze byc ze znakiem (FT8: -10, +05) }
+function JestRST(s: string): boolean;
+var i, a: integer;
+begin
+  JestRST := false;
+  a := 1;
+  if (length(s) > 1) and (s[1] in ['+', '-']) then a := 2;
+  if (length(s) - a + 1 < 1) or (length(s) - a + 1 > 3) then exit;
+  for i := a to length(s) do
+    if not (s[i] in ['0'..'9']) then exit;
+  JestRST := true
+end;
+
+{ nowe QSO; reszta - dane w tej samej linii: emisja, MHz, raporty (nadany, odebrany)
+  w dowolnej kolejnosci, a dalej uwagi; wtedy LOG o nic nie pyta }
+procedure NoweQSO(znak, reszta: string);
 var
-  i, ile, ostatni, h: integer;
-  data, czas, rst, rstn, rsto, imie, qth, lok, uwagi: string;
+  i, ile, ostatni, h, p: integer;
+  data, czas, rst, rstn, rsto, imie, qth, lok, uwagi, t: string;
+  szybko: boolean;
 begin
   if not ZegarUstawiony then UstawZegar;
   data := DataTeraz;
@@ -290,6 +315,27 @@ begin
     end;
   imie := ''; qth := ''; lok := '';
   CzytajRadio;
+  { dane podane w jednej linii }
+  szybko := reszta <> '';
+  rstn := ''; rsto := ''; uwagi := '';
+  while reszta <> '' do begin
+    p := pos(' ', reszta);
+    if p = 0 then p := length(reszta) + 1;
+    t := Wielkie(copy(reszta, 1, p - 1));
+    if (pos(',', t) > 0) and (t[1] in ['0'..'9']) then t[pos(',', t)] := '.';
+    if JestEmisja(t) then
+      emisja := EmisjaZRadia(t)
+    else if (t[1] in ['0'..'9']) and (pos('.', t) > 0) then begin
+      if Pasmo(t) = '' then begin writeln('Poza pasmami amatorskimi: ', t); exit end;
+      mhz := t
+    end else if JestRST(t) and (rsto = '') then begin
+      if rstn = '' then rstn := t else rsto := t
+    end else begin
+      uwagi := reszta;
+      p := 255
+    end;
+    reszta := DbBezSpacji(copy(reszta, p + 1, 255))
+  end;
   if ile > 0 then begin
     writeln('Juz bylo ', ile, ' QSO z ', znak, ', ostatnie:');
     DbIdz(db, ostatni);
@@ -298,18 +344,23 @@ begin
     qth := DbCzytaj(db, 'QTH');
     lok := DbCzytaj(db, 'LOKATOR')
   end;
-  repeat
-    mhz := Pytaj('Czestotliwosc MHz', mhz);
-    if Pasmo(mhz) = '' then writeln('Poza pasmami amatorskimi')
-  until Pasmo(mhz) <> '';
-  emisja := Wielkie(Pytaj('Emisja (SSB, CW, FM, FT8...)', emisja));
+  if not szybko or (Pasmo(mhz) = '') then
+    repeat
+      mhz := Pytaj('Czestotliwosc MHz', mhz);
+      if Pasmo(mhz) = '' then writeln('Poza pasmami amatorskimi')
+    until Pasmo(mhz) <> '';
+  if not szybko then emisja := Wielkie(Pytaj('Emisja (SSB, CW, FM, FT8...)', emisja));
   if (emisja = 'CW') or (emisja = 'RTTY') then rst := '599' else rst := '59';
-  rstn := Pytaj('RST nadany', rst);
-  rsto := Pytaj('RST odebrany', rst);
-  imie := Pytaj('Imie', imie);
-  qth := Pytaj('QTH', qth);
-  lok := Wielkie(Pytaj('Lokator', lok));
-  uwagi := Pytaj('Uwagi', '');
+  if rstn = '' then rstn := rst;
+  if rsto = '' then rsto := rst;
+  if not szybko then begin
+    rstn := Pytaj('RST nadany', rstn);
+    rsto := Pytaj('RST odebrany', rsto);
+    imie := Pytaj('Imie', imie);
+    qth := Pytaj('QTH', qth);
+    lok := Wielkie(Pytaj('Lokator', lok));
+    uwagi := Pytaj('Uwagi', '')
+  end;
   DbDopisz(db);
   DbUstaw(db, 'DATA', data);
   DbUstaw(db, 'CZAS', czas);
@@ -325,7 +376,9 @@ begin
   DbUstaw(db, 'UWAGI', uwagi);
   DbZapisz(db);
   if db.nr <= MaxHasz then skroty[db.nr] := h;
-  writeln('Zapisano QSO nr ', db.nr, ': ', znak, ' ', Pasmo(mhz), ' ', emisja)
+  write('Zapisano QSO nr ', db.nr, ': ', znak, ' ', Pasmo(mhz), ' ', mhz, ' ', emisja, ' ', rstn, '/', rsto);
+  if uwagi <> '' then write(' ', uwagi);
+  writeln
 end;
 
 { ostatnie lacznosci (albo od numeru) }
@@ -473,6 +526,7 @@ end;
 procedure Pomoc;
 begin
   writeln('ZNAK      - nowe QSO z tym znakiem (np. SP5XYZ)');
+  writeln('ZNAK dane - QSO w jednej linii, np. SP5XYZ CW 7.012 599 579 uwagi');
   writeln('N         - nowe QSO');
   writeln('L [nr]    - ostatnie lacznosci (albo od numeru)');
   writeln('S tekst   - szukaj znaku');
@@ -515,10 +569,14 @@ begin
       arg := ''
     end;
     if length(slowo) >= 3 then
-      NoweQSO(slowo)
+      NoweQSO(slowo, arg)
     else if slowo <> '' then
       case slowo[1] of
-        'N': NoweQSO(arg);
+        'N': begin
+               p := pos(' ', arg);
+               if p = 0 then NoweQSO(arg, '')
+               else NoweQSO(copy(arg, 1, p - 1), DbBezSpacji(copy(arg, p + 1, 255)))
+             end;
         'L': Lista(arg);
         'S': Szukaj(arg);
         'U': Usun(arg);

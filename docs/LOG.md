@@ -39,13 +39,27 @@ Imie: Jan
 QTH: Warszawa
 Lokator: KO02
 Uwagi:
-Zapisano QSO nr 1: SP5XYZ 40m FT8
+Zapisano QSO nr 1: SP5XYZ 40m 7.074 FT8 -10/-12
 ```
 
 W nawiasach jest wartość domyślna, którą przyjmuje sam Enter. Częstotliwość i emisja
 domyślnie są takie jak w poprzedniej łączności. Pasmo LOG wylicza z częstotliwości
 (od 160 m do 70 cm), a częstotliwość spoza pasm odrzuca. RST domyślnie to 59, a dla CW
 i RTTY 599.
+
+Łączność można też wpisać w jednej linii. LOG wtedy o nic nie pyta i od razu ją zapisuje:
+
+```text
+SP9ABC 14:52z> sp5gdx cw 144.050 599 579 dobry odbior
+Zapisano QSO nr 2: SP5GDX 2m 144.050 CW 599/579 dobry odbior
+```
+
+Po znaku mogą być, w dowolnej kolejności: emisja (`CW`, `SSB`, `FT8`…), częstotliwość
+(z kropką albo przecinkiem: `144.050`, `7,074`) i raporty (pierwszy to nadany, drugi
+odebrany; także `-10` dla FT8). Pierwsze słowo, które nie jest żadnym z nich, zaczyna uwagi
+– wszystko do końca linii. Czego nie podano, bierze się z wartości domyślnych: częstotliwość
+i emisja z poprzedniej łączności albo z radia, raport 59 (599 dla CW i RTTY), imię, QTH
+i lokator z poprzedniej łączności z tą stacją. Tak samo działa `N ZNAK dane`.
 
 Jeśli ze stacją była już łączność, LOG to pokazuje i podpowiada imię, QTH i lokator
 z ostatniego QSO:
@@ -59,6 +73,7 @@ Juz bylo 1 QSO z SP5XYZ, ostatnie:
 | polecenie | działanie |
 |---|---|
 | `ZNAK` (3 znaki i więcej) | nowa łączność z tym znakiem |
+| `ZNAK dane` | łączność w jednej linii (wyżej) |
 | `N` | nowa łączność (LOG zapyta o znak) |
 | `L [nr]` | ostatnie łączności albo łączności od podanego numeru |
 | `S tekst` | szukanie znaku zawierającego tekst |

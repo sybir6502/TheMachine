@@ -40,13 +40,27 @@ Imie: Jan
 QTH: Warszawa
 Lokator: KO02
 Uwagi:
-Zapisano QSO nr 1: SP5XYZ 40m FT8
+Zapisano QSO nr 1: SP5XYZ 40m 7.074 FT8 -10/-12
 ```
 
 The questions are: frequency, mode, RST sent, RST received, name, QTH, locator and notes.
 The value in brackets is the default, which plain Enter accepts. Frequency and mode default
 to those of the previous contact. LOG works out the band from the frequency (160 m to
 70 cm) and rejects frequencies outside the bands. RST defaults to 59, or 599 for CW and RTTY.
+
+A contact can also be entered in one line. LOG then asks nothing and saves it at once:
+
+```text
+SP9ABC 14:52z> sp5gdx cw 144.050 599 579 good signal
+Zapisano QSO nr 2: SP5GDX 2m 144.050 CW 599/579 good signal
+```
+
+After the callsign, in any order: the mode (`CW`, `SSB`, `FT8`…), the frequency (with a dot
+or a comma: `144.050`, `7,074`) and the reports (the first is sent, the second received;
+`-10` for FT8 works too). The first word that is none of these starts the notes, which run
+to the end of the line. Anything left out takes its default: frequency and mode from the
+previous contact or the radio, report 59 (599 for CW and RTTY), and name, QTH and locator
+from the last contact with that station. `N CALL data` works the same way.
 
 If the station has been worked before, LOG says so ("Juz bylo") and suggests the name, QTH
 and locator from the last contact:
@@ -60,6 +74,7 @@ Juz bylo 1 QSO z SP5XYZ, ostatnie:
 | command | what it does |
 |---|---|
 | `CALL` (3 or more characters) | a new contact with that callsign |
+| `CALL data` | a contact in one line (above) |
 | `N` | a new contact (LOG asks for the callsign) |
 | `L [n]` | the latest contacts, or contacts from number n |
 | `S text` | search for callsigns containing the text |

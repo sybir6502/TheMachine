@@ -607,8 +607,8 @@ fn ham_radio_log() {
     let log = program_output(&out, "LOG");
     for s in [
         "Nowy dziennik LOG.DBF\nSP9ABC, w dzienniku 0 QSO\nSP9ABC 14:30z> sp5xyz\n",
-        "Zapisano QSO nr 1: SP5XYZ 20m SSB\n",
-        "Zapisano QSO nr 2: DL1ABC 40m FT8\n",
+        "Zapisano QSO nr 1: SP5XYZ 20m 14.200 SSB 59/59\n",
+        "Zapisano QSO nr 2: DL1ABC 40m 7.074 FT8 -10/-12 fajne\n",
         "Juz bylo 1 QSO z SP5XYZ, ostatnie:\n   1 06.12 14:30 SP5XYZ       20m      14.200 SSB    59/59   Jan\n",
         "Czestotliwosc MHz [7.074]: 123\nPoza pasmami amatorskimi\n",
         "Imie [Jan]: \nQTH [Warszawa]: \nLokator [KO02]: \n",
@@ -616,7 +616,7 @@ fn ham_radio_log() {
         "Znaleziono: 2\n",
         "Lacznosci: 3\n   80m     1\n   40m     1\n   20m     1\n",
         "Usunac (T/N) [N]: T\n",
-        "Zapisano QSO nr 4: DL1ABC 80m FT8\n",
+        "Zapisano QSO nr 4: DL1ABC 80m 3.7 FT8 59/59\n",
         "Zapisano 3 QSO do LOG.ADI\n",
     ] {
         assert!(log.contains(s), "brak: {s}\n{log}");
@@ -685,7 +685,8 @@ end.",
 fn ham_radio_log_with_cat() {
     let com = example_com("log.pas");
     let keys = "LOG\nsp9abc\njo90\n9600\nR\nR 7.074\nR cw\nR 123\n\
-        sp5xyz\n\n\n\n\n\n\n\n\nR ssb\nK\n";
+        sp5xyz\n\n\n\n\n\n\n\n\nR ssb\n\
+        sp5gdx cw 144,050 599 579  dobry odbior\ndl2xx -05 ft8\nsp9zz 999.5\nN SP5XYZ  559\nK\n";
     let mut sim = Ft817Sim::new();
     sim.mode = 0x0A; // DIG
     let (out, mut img) = run_disk_aux(&[("LOG.COM", &com)], keys, Some(1_796_567_415), Some(&mut sim));
@@ -698,8 +699,13 @@ fn ham_radio_log_with_cat() {
         "> R cw\n7.074 MHz 40m CW  S9\n",
         "> R 123\nPoza pasmami amatorskimi\n",
         "SP9ABC 14:30z 7.074 CW> sp5xyz\nCzestotliwosc MHz [7.074]: \nEmisja (SSB, CW, FM, FT8...) [CW]: \nRST nadany [599]: ",
-        "Zapisano QSO nr 1: SP5XYZ 40m CW\n",
+        "Zapisano QSO nr 1: SP5XYZ 40m 7.074 CW 599/599\n",
         "> R ssb\n7.074 MHz 40m SSB  S9\n",
+        "Zapisano QSO nr 2: SP5GDX 2m 144.050 CW 599/579 dobry odbior\n",
+        "Zapisano QSO nr 3: DL2XX 40m 7.074 FT8 -05/59\n",
+        "> sp9zz 999.5\nPoza pasmami amatorskimi: 999.5\n",
+        "> N SP5XYZ  559\nJuz bylo 1 QSO z SP5XYZ, ostatnie:\n",
+        "Zapisano QSO nr 4: SP5XYZ 40m 7.074 SSB 559/59\n",
     ] {
         assert!(log.contains(s), "brak: {s}\n{log}");
     }
