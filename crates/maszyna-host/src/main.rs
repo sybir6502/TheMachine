@@ -38,6 +38,9 @@ UŻYCIE:
                                    kilka Maszyn na jednym komputerze: 127.255.255.255)
   maszyna asm WE.asm [-o WY.bin] [-l LISTING]
                                    asembluj (wynik: obraz od najniższego adresu)
+  maszyna pascal PLIK.pas [-o PLIK.COM] [-l PLIK.asm]
+                                   skompiluj program w Pascalu do programu .COM dla PS/M
+                                   (-l: zapisz wygenerowany asembler)
   maszyna mkdisk PLIK.img [--size KB] [--label TEKST] [--boot PROGRAM.asm|.bin [--load ADR] [--exec ADR]] [--force]
                                    utwórz obraz dysku w dowolnym miejscu (opcjonalnie startowy)
 
@@ -69,7 +72,8 @@ UŻYCIE:
   maszyna fs sys DYSK              odśwież system PS/M na dysku (pliki zostają)
   maszyna fs ls DYSK               pliki na dysku PS/M
   maszyna fs put DYSK PLIK... [--as NAZWA.TYP]
-                                   skopiuj pliki na dysk; PLIK.asm jest asemblowany do PLIK.COM
+                                   skopiuj pliki na dysk; PLIK.asm jest asemblowany do PLIK.COM,
+                                   PLIK.pas kompilowany (Pascal) do PLIK.COM
   maszyna fs get DYSK NAZWA.TYP [-o PLIK]
                                    skopiuj plik z dysku (plik tekstowy bez dopełnienia Ctrl+Z)
   maszyna fs rm DYSK NAZWA.TYP     usuń plik
@@ -83,6 +87,7 @@ fn main() -> ExitCode {
     let res = match args.first().map(String::as_str) {
         Some("run") => cmd_run(&args[1..]),
         Some("asm") => cmd_asm(&args[1..]),
+        Some("pascal") => cmd_pascal(&args[1..]),
         Some("mkdisk") => cmd_mkdisk(&args[1..]),
         Some("disk") => cmd_disk(&args[1..]),
         Some("fs") => cmd_fs(&args[1..]),
@@ -521,6 +526,31 @@ fn cmd_asm(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+fn pascal(path: &Path) -> Result<maszyna_pascal::Output, String> {
+    maszyna_pascal::compile_file(path).map_err(|e| e.to_string())
+}
+
+fn cmd_pascal(args: &[String]) -> Result<u8, String> {
+    let o = Opts::parse(args, &[]);
+    o.check(&["-o", "-l"])?;
+    let input = PathBuf::from(o.free.first().ok_or("brak pliku wejściowego (.pas)")?);
+    let out = pascal(&input)?;
+    if let Some(l) = o.get(&["-l"])? {
+        std::fs::write(l, &out.asm).map_err(|e| e.to_string())?;
+    }
+    let path = o.get(&["-o"])?.map(PathBuf::from).unwrap_or_else(|| input.with_extension("com"));
+    std::fs::write(&path, &out.com).map_err(|e| e.to_string())?;
+    println!(
+        "{}: {} B (${:04X}-${:04X}), zmienne do ${:04X}",
+        path.display(),
+        out.com.len(),
+        0x1000,
+        0x1000 + out.com.len() - 1,
+        out.heap_start
+    );
+    Ok(0)
+}
+
 fn cmd_mkdisk(args: &[String]) -> Result<u8, String> {
     let o = Opts::parse(args, &["--force"]);
     o.check(&["--size", "--label", "--boot", "--load", "--exec", "--force"])?;
@@ -675,6 +705,8 @@ fn cmd_fs(args: &[String]) -> Result<u8, String> {
                         return Err(format!("{f}: program .COM musi zaczynać się od $1000 (ORG $1000), a zaczyna się od ${lo:04X}"));
                     }
                     (a.image(lo, hi, 0), format!("{stem}.COM"))
+                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pas")) {
+                    (pascal(p)?.com, format!("{stem}.COM"))
                 } else {
                     let d = std::fs::read(p).map_err(|e| format!("{f}: {e}"))?;
                     (d, p.file_name().and_then(|s| s.to_str()).unwrap_or("PLIK").to_string())

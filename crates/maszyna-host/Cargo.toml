@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 maszyna-core = { path = "../maszyna-core", features = ["nes"] }
 maszyna-asm = { path = "../maszyna-asm" }
+maszyna-pascal = { path = "../maszyna-pascal" }
 maszyna-nes = { path = "../maszyna-nes" }
 crossterm = "0.28"
 minifb = { version = "0.27", default-features = false, features = ["x11"] }

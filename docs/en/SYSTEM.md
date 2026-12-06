@@ -50,7 +50,7 @@ space for files.)
 | `maszyna fs format DISK [--size KB] [--label TEXT]` | creates (if needed) and formats the disk; writes the system |
 | `maszyna fs sys DISK` | refreshes only the system on the disk (files stay) |
 | `maszyna fs ls DISK` | list of files with sizes |
-| `maszyna fs put DISK FILE... [--as NAME.TYP]` | copies files to the disk; an `.asm` file is assembled to `NAME.COM` |
+| `maszyna fs put DISK FILE... [--as NAME.TYP]` | copies files to the disk; an `.asm` file is assembled and a `.pas` file compiled to `NAME.COM` |
 | `maszyna fs get DISK NAME.TYP [-o FILE]` | copies a file from the disk |
 | `maszyna fs rm DISK NAME.TYP` | deletes a file |
 
@@ -146,6 +146,9 @@ The system is copied from memory, so every formatted disk is bootable. The answe
 
 **BAZA** – a database modelled on dBASE IV, using `.DBF` files (`maszyna fs put psm
 sw/baza/baza.asm`); see [BAZA.md](BAZA.md).
+
+**Pascal** – Pascal programs compiled on the PC to `.COM` (`maszyna pascal prog.pas`,
+or directly `maszyna fs put psm prog.pas`); see [PASCAL.md](PASCAL.md).
 
 ## 3. Memory
 

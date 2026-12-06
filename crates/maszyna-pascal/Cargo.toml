@@ -1,0 +1,9 @@
+[package]
+name = "maszyna-pascal"
+description = "Kompilator Pascala (w stylu Turbo Pascala) dla Maszyny 6809: programy .COM dla PS/M"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+maszyna-asm = { path = "../maszyna-asm" }

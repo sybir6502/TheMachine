@@ -47,7 +47,7 @@ Pliki między PC a dyskiem przenosi `maszyna fs`:
 | `maszyna fs format DYSK [--size KB] [--label TEKST]` | tworzy (jeśli trzeba) i formatuje dysk; zapisuje system |
 | `maszyna fs sys DYSK` | odświeża sam system na dysku (pliki zostają) |
 | `maszyna fs ls DYSK` | lista plików z rozmiarami |
-| `maszyna fs put DYSK PLIK... [--as NAZWA.TYP]` | kopiuje pliki na dysk; plik `.asm` jest asemblowany do `NAZWA.COM` |
+| `maszyna fs put DYSK PLIK... [--as NAZWA.TYP]` | kopiuje pliki na dysk; plik `.asm` jest asemblowany, a `.pas` kompilowany do `NAZWA.COM` |
 | `maszyna fs get DYSK NAZWA.TYP [-o PLIK]` | kopiuje plik z dysku |
 | `maszyna fs rm DYSK NAZWA.TYP` | usuwa plik |
 
@@ -140,6 +140,9 @@ pytanie `(T/N)?` zatwierdza się Enterem.
 
 **BAZA** – baza danych wzorowana na dBASE IV, na plikach `.DBF` (`maszyna fs put psm
 sw/baza/baza.asm`); opis w [BAZA.md](BAZA.md).
+
+**Pascal** – programy w Pascalu kompilowane na PC do `.COM` (`maszyna pascal prog.pas`
+albo od razu `maszyna fs put psm prog.pas`); opis w [PASCAL.md](PASCAL.md).
 
 ## 3. Pamięć
 

@@ -294,6 +294,7 @@ dependencies = [
  "maszyna-asm",
  "maszyna-core",
  "maszyna-nes",
+ "maszyna-pascal",
  "minifb",
  "png",
  "socket2",
@@ -305,6 +306,13 @@ version = "0.1.0"
 dependencies = [
  "maszyna-asm",
  "maszyna-core",
+]
+
+[[package]]
+name = "maszyna-pascal"
+version = "0.1.0"
+dependencies = [
+ "maszyna-asm",
 ]
 
 [[package]]
