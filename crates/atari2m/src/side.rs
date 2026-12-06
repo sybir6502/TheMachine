@@ -43,12 +43,13 @@ fn text(buf: &mut [u32], x: usize, y: usize, s: &str, color: u32) {
 
 /// Uruchamia okno porównania. `disk` = obraz z `atari2m translate`; `max_frames`
 /// kończy pracę po tylu klatkach (0 = do zamknięcia okna), `png` zapisuje ostatni widok.
-pub fn side_by_side(cart: Option<Cart>, disk: Vec<u8>, scale: usize, max_frames: u64, png: Option<&std::path::Path>, input: &Input, mute: bool) -> Result<bool, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn side_by_side(cart: Option<Cart>, os: &'static [u8], disk: Vec<u8>, scale: usize, max_frames: u64, png: Option<&std::path::Path>, input: &Input, mute: bool) -> Result<bool, String> {
     let scale = scale.clamp(1, 4);
     let player = if mute { None } else { Player::start().ok() };
     let rate = if player.is_some() { SAMPLE_RATE } else { 0 };
     let mut player = player;
-    let mut at = RefAtari::with_sample_rate(cart, rate);
+    let mut at = RefAtari::with_os(cart, os, rate);
     let mut ram = vec![0u8; 1024 * 1024];
     let mut data = disk;
     let mut m = Machine::new(&mut ram, maszyna_host::MONITOR_ROM, AutoBoot(b"B\r".iter().copied().collect()), RamDisk { data: &mut data }, 2_000_000);
@@ -90,9 +91,9 @@ pub fn side_by_side(cart: Option<Cart>, disk: Vec<u8>, scale: usize, max_frames:
             bits |= k(K::Up) as u8 | (k(K::Down) as u8) << 1 | (k(K::Left) as u8) << 2 | (k(K::Right) as u8) << 3;
             bits |= ((k(K::Space) || k(K::LeftCtrl) || k(K::RightCtrl)) as u8) << 4;
             bits |= (k(K::F2) as u8) << 5 | (k(K::F3) as u8) << 6 | (k(K::F4) as u8) << 7;
-            key = w.get_keys().iter().find_map(|&k| crate::atari_key(k));
+            key = crate::window_key(w);
         }
-        let c = controls(bits, key);
+        let c = controls(bits, key.or(input.key_at(total + 1)));
         at.set_controls(c);
         if c != m.sys.atari.controls {
             m.sys.atari.controls_next = Some(c);

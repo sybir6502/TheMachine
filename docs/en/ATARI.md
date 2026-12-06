@@ -14,7 +14,7 @@ The work goes in stages:
 |---|---|---|
 | 1 | Atari card, reference emulator, own operating system, test cartridge | **done** |
 | 2 | 6502 → 6809 translator generalised from the NES one, `atari2m translate` / `compare` / `side` | **done** |
-| 3 | real 8 and 16 KB cartridges | planned |
+| 3 | real 8 and 16 KB cartridges: AltirraOS and Altirra BASIC, keyboard, 16 KB cartridge | **done** |
 | 4 | `.xex` files and bank-switched cartridges | planned |
 
 ![The test cartridge in atari2m](../img/atari_demo.png)
@@ -31,8 +31,21 @@ cargo build --release
 ```
 
 Controls: **arrows** are the joystick, **Space/Ctrl** is fire, **F2/F3/F4** are
-START/SELECT/OPTION, letters and digits are the Atari keyboard, and **Esc** quits.
-Without a file (`atari2m play`), only the system starts, showing "BRAK KARTRIDZA" (no cartridge).
+START/SELECT/OPTION, the PC keyboard is the Atari keyboard (letters, digits, symbols,
+Return, Backspace, Shift and Ctrl, CapsLock), and **Esc** quits.
+Without a file (`atari2m play`), only the system starts: the screen editor under AltirraOS,
+or "BRAK KARTRIDZA" (no cartridge) under the Machine's system (`--os maszyna`).
+
+Altirra BASIC is built in, so `basic` can be given instead of a file:
+
+```bash
+./target/release/atari2m play basic
+./target/release/atari2m compare basic --trace 2000 --frames 2000 --input '200:"10 FOR I=1 TO 10\nRUN\n"'
+./target/release/atari2m side basic --trace 3000
+```
+
+`--os` selects the operating system: `altirra` (the default, AltirraOS 3.11), `maszyna`
+(the small system from this repository) or a file with a 10 KB image from `$D800`.
 
 Headless, for tests and screenshots:
 
@@ -40,9 +53,20 @@ Headless, for tests and screenshots:
 ./target/release/atari2m play demo.rom --frames 200 --png demo.png --input 100:18,130:0a,160:00
 ```
 
-The `--input` script is a list of `frame:bits` pairs (hex). The bits are b0 up, b1 down,
-b2 left, b3 right, b4 fire, b5 START, b6 SELECT and b7 OPTION. `@FILE` reads the script
-from a file.
+The `--input` script is a list of `frame:value` entries, separated by commas, spaces or
+new lines. `@FILE` reads the script from a file.
+
+| entry | meaning |
+|---|---|
+| `100:18` | joystick and console bits (hex): b0 up, b1 down, b2 left, b3 right, b4 fire, b5 START, b6 SELECT, b7 OPTION |
+| `100:k0C`, `120:k-` | press the key with Atari code `$0C` (Return; `$40` = with Shift, `$80` = with Ctrl) and release the key |
+| `100:"RUN\n"` | text typed from frame 100: one character every 6 frames (3 held, 3 released), `\n` is Return, `\"` a quote, `\\` a backslash |
+
+![Altirra BASIC: reference and the Machine](../img/atari_basic.png)
+
+*`atari2m side basic`: an Altirra BASIC program typed in by the `--input` script
+(GRAPHICS 7, PLOT, DRAWTO, SOUND). Left: the reference. Right: BASIC and AltirraOS
+translated to 6809. The picture is identical in every frame.*
 
 ### Translating for the Machine
 
@@ -97,6 +121,9 @@ The same chip code runs in the reference emulator and on the Machine's bus.
   * RANDOM;
   * timers with IRQ;
   * keyboard (KBCODE, SKSTAT);
+  * the serial transmitter (SEROUT, the "byte needed" and "transmit done" interrupts),
+    with no devices attached, so SIO ends with a timeout, as on a real Atari without a
+    disk drive;
   * audio samples for the host.
 * **PIA**: joysticks through PORTA (PACTL/DDR).
 * **Picture**: 384×240 pixels in Atari colours. The 128-colour NTSC palette is computed from YIQ.
@@ -128,9 +155,21 @@ cycle stealing and `WSYNC` waits into account.
 ## Operating system
 
 Cartridges use the Atari system's vectors, shadow registers and routines. The Atari ROM
-cannot be redistributed, so the Machine has its **own system**
-(`crates/maszyna-atari/src/os.asm`, from `$D800`, assembled at build time). It does what a
-typical cartridge needs:
+cannot be redistributed, so there are two free systems (the `--os` option):
+
+* **AltirraOS 3.11** (the default): a full replacement for the Atari 400/800 system by
+  Avery Lee (screen editor, CIO, SIO, floating point, character set). **Altirra BASIC**
+  (an 8 KB cartridge) comes with it. Both files (`crates/maszyna-atari/roms/`) are taken
+  from the atari800 emulator's sources under a permissive licence (copying and changes
+  are allowed if the copyright notice is kept; see `roms/README.md`).
+* **The Machine's system** (`--os maszyna`, `crates/maszyna-atari/src/os.asm`, assembled
+  at build time): a small system written from scratch, described below.
+
+The translator gets entry points from the system: the routines stored in RAM vectors
+(`VDSLST`…`CDTMA2`, `DOSVEC`, `DOSINI`). It reads them from the reference's RAM after
+the system starts without a cartridge, so this works with any system.
+
+The Machine's own system does what a typical cartridge needs:
 
 * **Start-up**:
   * memory test (RAMTOP), RAM clear, default vectors and colours;
@@ -203,13 +242,26 @@ So the cartridge's DLI and VBI routines are translated without a reference trace
 `--trace N` adds entries from a reference run: executed instructions, dynamic jump
 targets and instructions that access chips.
 
-**Results** (the test cartridge, 300 frames, with joystick movement):
+**Stores to display memory.** ANTIC reads memory on its own, when it draws a line, and
+the 6502 writes in a given cycle of an instruction. A translated segment first advances
+time by all its cycles and then runs the code, so a store to screen memory could land in
+a line that should still show the old value. So on the Atari, a store to RAM (absolute
+from `$0400`, indexed, or through a pointer) ends a segment: the time before the store
+passes before it, and the instruction's own cycles come in the next window, as with chip
+accesses. Zero page, the stack and system variables (`$0000-$03FF`) do not split
+segments.
 
-| | |
-|---|---|
-| translation | 118 blocks, 511 6502 instructions → 2952 B of 6809 code, 1 bank |
-| match | 300/300 frames, 562/562 NMIs (DLI and VBI), all chip accesses |
-| 6809 clock needed | about 4 MHz on average (the system alone, without a cartridge: about 4.7 MHz) |
+**Results** (300 frames of the test cartridge with joystick movement; BASIC: typing and
+running a program with `FOR`/`PRINT`/`SQR`, 1600 frames):
+
+| | test cartridge, Machine's system | test cartridge, AltirraOS | Altirra BASIC + AltirraOS |
+|---|---|---|---|
+| translation | 118 blocks, 511 6502 instructions, 1 bank | 828 blocks, 2468 instructions, 6 banks | 1952 blocks, 5267 instructions, 13 banks (with `--trace`: 2162 blocks, 14 banks) |
+| match | 300/300 frames, all NMIs and chip accesses | the same | 1600/1600 frames, 1583/1583 NMIs, 60,176 chip accesses |
+| 6809 clock (average) | about 4.5 MHz | about 5 MHz | about 5.2 MHz (with `--trace`: 3.2 MHz) |
+
+Drawing in BASIC (GRAPHICS 7, `PLOT`/`DRAWTO`) briefly needs up to about 25 MHz, about
+9 MHz on average.
 
 With `maszyna run` without `--mhz`, the Machine gets as many 6809 cycles as it needs,
 and time follows the card's clock (59.9 frames per second).
@@ -217,15 +269,19 @@ and time follows the card's clock (59.9 frames per second).
 ## Cartridge files
 
 The tool takes `.rom` files (a raw 8 KB image at `$A000` or 16 KB at `$8000`) and `.car`
-files ("CART" header, type 1 or 2). Other `.car` types (bank-switched) give a clear error
+files ("CART" header, type 1 or 2). A 16 KB cartridge occupies `$8000-$BFFF`; ANTIC
+reads its data (such as a display list and text) straight from the cartridge, also after
+translation. Other `.car` types (bank-switched) give a clear error
 and come in stage 4.
 
 ## Tests
 
 `cargo test -p maszyna-atari -p maszyna-core --features maszyna-core/atari`:
 
-* translation: the system without a cartridge (120 frames) and the test cartridge
-  (300 frames) are identical to the reference;
+* translation identical to the reference: the Machine's system without a cartridge
+  (120 frames), the test cartridge (300 frames), a 16 KB cartridge with its display list
+  in the lower half, AltirraOS without a cartridge (90 frames), and Altirra BASIC with a
+  program typed in by a script (420 frames, `1 4 9` on the screen);
 * decimal mode after translation: `ADC`/`SBC` with D known and unknown, all carries,
   flags through `PHP`;
 * random 6502 programs in a cartridge (all stable instructions and addressing modes,
@@ -247,10 +303,15 @@ and come in stage 4.
 ## Limitations
 
 * NTSC only.
-* Translation: 8 and 16 KB cartridges without bank switching (real games come in stage 3).
+* Translation: 8 and 16 KB cartridges without bank switching (bank switching and
+  `.xex` files come in stage 4).
+* Large programs (BASIC) need a fast Machine: 5–9 MHz on average, more at times.
+  `--trace N` (hints from a reference run) reduces how much runs in the interpreter.
 * The undocumented `RRA`/`ISC` in decimal mode compute in binary (so does the reference).
 * A 6502 stack that wraps through `$0100`/`$01FF` is not supported (as on the NES).
 * Code run from the chip register area reads them without exact timing.
-* No disk or tape (SIO), no screen editor or CIO, and no Atari BASIC.
-* Games that call Atari ROM routines outside the jump table will not work.
+* No disk drive or tape: SIO ends with a timeout (BASIC cannot save or load programs).
+  The POKEY serial receiver is not implemented.
+* The Machine's system (`--os maszyna`) has no screen editor or CIO; games that call ROM
+  routines outside the jump table work only with AltirraOS.
 * Paddles (POT) return a constant value.

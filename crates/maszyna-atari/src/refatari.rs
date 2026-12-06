@@ -1,6 +1,6 @@
 //! Wzorcowy emulator Atari 800: interpreter 6502 (z trybem dziesiętnym), 48 KB RAM,
-//! kartridż, system operacyjny Maszyny ([`crate::os`]) i ta sama karta Atari
-//! ([`AtariCard`]), którą ma Maszyna.
+//! kartridż, system operacyjny (Maszyny albo inny, np. AltirraOS – [`crate::os`]) i ta
+//! sama karta Atari ([`AtariCard`]), którą ma Maszyna.
 
 use crate::cart::Cart;
 use crate::os;
@@ -118,10 +118,16 @@ impl RefAtari {
     }
 
     pub fn with_sample_rate(cart: Option<Cart>, rate: u32) -> Self {
+        Self::with_os(cart, os::rom(), rate)
+    }
+
+    /// Atari z podanym systemem operacyjnym (10 KB od `$D800`).
+    pub fn with_os(cart: Option<Cart>, os: &'static [u8], rate: u32) -> Self {
+        assert_eq!(os.len(), os::OS_SIZE, "system operacyjny musi mieć 10 KB");
         let mut card = Box::new(AtariCard::new());
         card.pokey.set_sample_rate(rate);
         card.power_on();
-        let bus = AtariBus { ram: vec![0; 0x10000], cart, os: os::rom(), card, snaps: None, executed: None, dynamic: Default::default(), io_pcs: Default::default(), cur_pc: 0 };
+        let bus = AtariBus { ram: vec![0; 0x10000], cart, os, card, snaps: None, executed: None, dynamic: Default::default(), io_pcs: Default::default(), cur_pc: 0 };
         let mut cpu = Cpu::new();
         cpu.decimal = true;
         let mut a = RefAtari { cpu, bus };
@@ -156,8 +162,8 @@ impl RefAtari {
 
 /// Przebieg wzorcowy zbierający wskazówki dla tłumacza: wykonane rozkazy
 /// cele skoków dynamicznych w ROM (kartridż, system) i rozkazy sięgające do układów.
-pub fn trace_hints(cart: Option<Cart>, frames: usize, input: &crate::compare::Input) -> maszyna_nes::translate::Options {
-    let mut at = RefAtari::new(cart);
+pub fn trace_hints(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &crate::compare::Input) -> maszyna_nes::translate::Options {
+    let mut at = RefAtari::with_os(cart, os, 0);
     at.bus.executed = Some(Box::new([false; 0x10000]));
     input.apply(&mut at.bus.card);
     for _ in 0..frames {

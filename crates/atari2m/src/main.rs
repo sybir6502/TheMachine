@@ -14,28 +14,37 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "atari2m – kartridże Atari 800 dla Maszyny 6809
+const USAGE: &str = r#"atari2m – kartridże Atari 800 dla Maszyny 6809
 
-  atari2m play [GRA.rom|GRA.car] [--scale N] [--frames N] [--png PLIK] [--input SKRYPT|@PLIK] [--mute]
+  GRA: plik .rom (8 albo 16 KB) lub .car; „basic” = wbudowany Altirra BASIC;
+  pominięta (play, compare, side) = sam system operacyjny bez kartridża.
+  --os altirra|maszyna|PLIK.rom: system operacyjny (domyślnie AltirraOS 3.11;
+  „maszyna” = mały system z tego repozytorium; PLIK = własny obraz 10 KB od $D800)
+
+  atari2m play [GRA] [--os OS] [--scale N] [--frames N] [--png PLIK] [--input SKRYPT|@PLIK] [--mute]
                      uruchom kartridż we wzorcowym emulatorze Atari (6502 + karta Atari
-                     Maszyny + system operacyjny Maszyny); bez --frames w oknie:
+                     Maszyny + system operacyjny); bez --frames w oknie:
                      strzałki = joystick, Spacja/Ctrl = przycisk, F2 START, F3 SELECT,
-                     F4 OPTION, litery i cyfry = klawiatura Atari, Esc = koniec;
+                     F4 OPTION, klawiatura PC = klawiatura Atari (z Shift i Ctrl), Esc = koniec;
                      z --frames N bez okna: N klatek, potem --png zapisuje obraz
-  atari2m translate GRA.rom|GRA.car [-o PLIK.img | --name NAZWA] [--listing PLIK.asm] [--trace N]
+  atari2m translate GRA [--os OS] [-o PLIK.img | --name NAZWA] [--listing PLIK.asm] [--trace N] [--input ...]
                      przetłumacz kartridż (z systemem operacyjnym) na kod 6809: dysk startowy
                      Maszyny z kartą Atari (maszyna run --disk ... --video, w monitorze B)
-  atari2m compare GRA.rom [--frames N] [--input SKRYPT|@PLIK] [--trace N]
+  atari2m compare [GRA] [--os OS] [--frames N] [--input SKRYPT|@PLIK] [--trace N]
                      uruchom wzorzec i przetłumaczony program na Maszynie, porównaj klatki,
                      stan przy każdym NMI i dostępy do układów
-  atari2m side GRA.rom [--scale N] [--frames N --png PLIK] [--input ...] [--mute]
-                     okno: wzorzec i Maszyna obok siebie, ten sam joystick, porównanie obrazu
-                     (z --frames i --png bez okna)
+  atari2m side [GRA] [--os OS] [--scale N] [--frames N --png PLIK] [--input ...] [--mute]
+                     okno: wzorzec i Maszyna obok siebie, ten sam joystick i klawiatura,
+                     porównanie obrazu (z --frames i --png bez okna)
   atari2m asm PLIK.asm [-o PLIK.rom]
                      asembluj program 6502 na kartridż (8 KB od $A000 albo 16 KB od $8000)
 
-  skrypt wejścia: klatka:bity szesnastkowo, np. 100:08,120:00 (b0 góra, b1 dół, b2 lewo,
-                     b3 prawo, b4 przycisk, b5 START, b6 SELECT, b7 OPTION)";
+  skrypt wejścia: wpisy klatka:wartość rozdzielone przecinkiem, spacją lub nową linią
+    100:08           bity joysticka i konsoli szesnastkowo (b0 góra, b1 dół, b2 lewo,
+                     b3 prawo, b4 przycisk, b5 START, b6 SELECT, b7 OPTION)
+    100:k0C  120:k-  naciśnij klawisz o kodzie Atari $0C (Return) / puść klawisz
+    100:"RUN\n"      wpisz tekst od klatki 100 (\n = Return; znak co 6 klatek)
+    @PLIK            skrypt z pliku"#;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -103,20 +112,16 @@ fn asm(args: &[String]) -> Result<(), String> {
 }
 
 fn play(args: &[String]) -> Result<(), String> {
-    let (free, named) = opts(args, &["--mute"], &["--scale", "--frames", "--png", "--input", "--mute"])?;
-    // bez pliku: sam system operacyjny (ekran „brak kartridża”)
-    let cart = match free.first() {
-        Some(path) => Some(Cart::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)?),
-        None => None,
-    };
+    let (free, named) = opts(args, &["--mute"], &["--scale", "--frames", "--png", "--input", "--mute", "--os"])?;
+    // bez pliku: sam system operacyjny
+    let (cart, os) = software(&free, &named)?;
     let input = get(&named, "--input").map(Input::parse).transpose()?.unwrap_or_default();
-    let at = |frame: u64| input.bits_at(frame);
     if let Some(n) = get(&named, "--frames") {
         let n = num(n)?;
-        let mut a = RefAtari::new(cart);
+        let mut a = RefAtari::with_os(cart, os, 0);
         let t = Instant::now();
         for f in 0..n {
-            a.set_controls(controls(at(f + 1), None));
+            a.set_controls(input.at(f + 1));
             if !a.run_frame() {
                 return Err(format!("procesor zatrzymany: {:?}", a.cpu.halted));
             }
@@ -134,7 +139,7 @@ fn play(args: &[String]) -> Result<(), String> {
     let player = if named.iter().any(|(k, _)| k == "--mute") { None } else { Player::start().ok() };
     let rate = if player.is_some() { SAMPLE_RATE } else { 0 };
     let mut player = player;
-    let mut a = RefAtari::with_sample_rate(cart, rate);
+    let mut a = RefAtari::with_os(cart, os, rate);
     let (w, h) = (WIDTH * scale / 2, HEIGHT * scale);
     let create = || minifb::Window::new("Atari 800 (wzorzec)", w, h, minifb::WindowOptions::default());
     let mut win = match create() {
@@ -154,11 +159,11 @@ fn play(args: &[String]) -> Result<(), String> {
     while win.is_open() && !win.is_key_down(minifb::Key::Escape) {
         use minifb::Key as K;
         let k = |key| win.is_key_down(key);
-        let mut bits = at(frame + 1);
+        let mut bits = input.bits_at(frame + 1);
         bits |= k(K::Up) as u8 | (k(K::Down) as u8) << 1 | (k(K::Left) as u8) << 2 | (k(K::Right) as u8) << 3;
         bits |= ((k(K::Space) || k(K::LeftCtrl) || k(K::RightCtrl)) as u8) << 4;
         bits |= (k(K::F2) as u8) << 5 | (k(K::F3) as u8) << 6 | (k(K::F4) as u8) << 7;
-        let key = win.get_keys().iter().find_map(|&k| atari_key(k));
+        let key = window_key(&win).or(input.key_at(frame + 1));
         a.set_controls(controls(bits, key));
         if !a.run_frame() {
             return Err(format!("procesor zatrzymany: {:?}", a.cpu.halted));
@@ -188,28 +193,36 @@ fn play(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Tłumaczenie i porównanie z wzorcem.
-fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
-    use maszyna_atari::compare::{compare, run_machine, run_reference};
-    let (free, named) = opts(args, &["--mute"], &["-o", "--name", "--lib", "--listing", "--trace", "--frames", "--input", "--scale", "--png", "--mute"])?;
-    let cart = match free.first() {
+/// Kartridż (plik albo `basic` – wbudowany Altirra BASIC) i system (`--os`, domyślnie AltirraOS).
+fn software(free: &[String], named: &[(String, String)]) -> Result<(Option<Cart>, &'static [u8]), String> {
+    let cart = match free.first().map(String::as_str) {
+        Some("basic") => Some(maszyna_atari::os::altirra_basic()),
         Some(path) => Some(Cart::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)?),
         None => None,
     };
+    let os = maszyna_atari::os::by_name(get(named, "--os").unwrap_or("altirra"))?;
+    Ok((cart, os))
+}
+
+/// Tłumaczenie i porównanie z wzorcem.
+fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
+    use maszyna_atari::compare::{compare, run_machine, run_reference};
+    let (free, named) = opts(args, &["--mute"], &["-o", "--name", "--lib", "--listing", "--trace", "--frames", "--input", "--scale", "--png", "--mute", "--os"])?;
+    let (cart, os) = software(&free, &named)?;
     let input = get(&named, "--input").map(Input::parse).transpose()?.unwrap_or_default();
     let topts = match get(&named, "--trace") {
         Some(n) => {
-            let h = maszyna_atari::refatari::trace_hints(cart.clone(), num(n)? as usize, &input);
+            let h = maszyna_atari::refatari::trace_hints(cart.clone(), os, num(n)? as usize, &input);
             println!("ślad wzorcowy: {} rozkazów, {} celów skoków dynamicznych", h.executed.len(), h.entries.len());
             h
         }
         None => Default::default(),
     };
     let mut topts = topts;
-    topts.entries.extend(maszyna_atari::os::entries());
+    topts.entries.extend(maszyna_atari::os::entries(os));
     let (data, base) = cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
     let t = Instant::now();
-    let out = maszyna_nes::translate::translate_atari(data, base, maszyna_atari::os::rom(), &topts)?;
+    let out = maszyna_nes::translate::translate_atari(data, base, os, &topts)?;
     let st = &out.stats;
     println!(
         "przetłumaczono w {:.0?}: {} bloków, {} rozkazów 6502 -> {} B kodu 6809 (+ biblioteka {} B), {} okien czasu, {} pętli czekania, banków kodu: {}, dalekich skoków: {}",
@@ -247,12 +260,12 @@ fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
         let frames = get(&named, "--frames").map(num).transpose()?.unwrap_or(0);
         let png = get(&named, "--png").map(PathBuf::from);
         let mute = named.iter().any(|(k, _)| k == "--mute");
-        let ok = side::side_by_side(cart, out.disk, scale, frames, png.as_deref(), &input, mute)?;
+        let ok = side::side_by_side(cart, os, out.disk, scale, frames, png.as_deref(), &input, mute)?;
         return if ok { Ok(()) } else { Err("obraz się różni".into()) };
     }
     let frames = get(&named, "--frames").map(num).transpose()?.unwrap_or(600) as usize;
     let t = Instant::now();
-    let r = run_reference(cart, frames, &input, SAMPLE_RATE);
+    let r = run_reference(cart, os, frames, &input, SAMPLE_RATE);
     println!("wzorzec Atari: {} klatek w {:.1?}", r.frames.len(), t.elapsed());
     let t = Instant::now();
     let m = run_machine(&out.disk, maszyna_host::MONITOR_ROM, frames, &input, SAMPLE_RATE, 1 << 40);
@@ -284,6 +297,14 @@ fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
 }
 
 /// Kod klawiatury Atari dla klawisza PC.
+/// Klawisz Atari wciśnięty w oknie (Shift jak Shift Atari, Ctrl jak Control).
+pub(crate) fn window_key(w: &minifb::Window) -> Option<u8> {
+    use minifb::Key as K;
+    let mods = if w.is_key_down(K::LeftShift) || w.is_key_down(K::RightShift) { 0x40 } else { 0 }
+        | if w.is_key_down(K::LeftCtrl) || w.is_key_down(K::RightCtrl) { 0x80 } else { 0 };
+    w.get_keys().iter().find_map(|&k| atari_key(k)).map(|k| k | mods)
+}
+
 pub(crate) fn atari_key(k: minifb::Key) -> Option<u8> {
     use minifb::Key as K;
     Some(match k {
@@ -327,6 +348,18 @@ pub(crate) fn atari_key(k: minifb::Key) -> Option<u8> {
         K::Escape => return None,
         K::Tab => 0x2C,
         K::Backspace => 0x34,
+        K::Space => 0x21,
+        K::Comma => 0x20,
+        K::Period => 0x22,
+        K::Semicolon => 0x02,
+        K::Minus => 0x0E,
+        K::Equal => 0x0F,
+        K::Slash => 0x26,
+        K::Apostrophe => 0x06,
+        K::Backslash => 0x07,
+        K::LeftBracket => 0x36,
+        K::RightBracket => 0x37,
+        K::CapsLock => 0x3C,
         _ => return None,
     })
 }

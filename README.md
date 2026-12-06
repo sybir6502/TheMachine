@@ -33,9 +33,10 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   picture chip, 2A03-style sound, pads) provides the hardware; `nes2m compare` and
   `nes2m side` prove frame by frame that the result is identical to an NES
   ([docs/en/NES.md](docs/en/NES.md))
-* **Atari 800 cartridges** (in progress, stage 2 of 4): an Atari card (ANTIC, GTIA,
-  POKEY and PIA-style chips), a reference emulator with the Machine's own Atari operating
-  system, and the 6502 → 6809 translator: `atari2m translate` makes a boot disk,
+* **Atari 800 cartridges** (in progress, stage 3 of 4 done): an Atari card (ANTIC, GTIA,
+  POKEY and PIA-style chips), a reference emulator with AltirraOS (or the Machine's own
+  Atari system), built-in Altirra BASIC, 8 and 16 KB cartridges, and the 6502 → 6809
+  translator: `atari2m translate` makes a boot disk,
   `atari2m compare` and `atari2m side` check it frame by frame against the reference
   ([docs/en/ATARI.md](docs/en/ATARI.md))
 * **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
@@ -177,8 +178,9 @@ Details, results and limitations: [docs/en/NES.md](docs/en/NES.md).
 ### Atari 800 cartridges
 
 Work in progress: the same path as for the NES, for Atari 800 cartridges. There is an
-Atari card, a reference emulator with the Machine's own Atari operating system (the Atari
-ROM is not needed), a 6502 assembler, a test cartridge and the translator:
+Atari card, a reference emulator with AltirraOS and Altirra BASIC (free replacements, so
+the Atari ROM is not needed; `--os maszyna` selects the Machine's own small system), a
+6502 assembler, a test cartridge and the translator:
 
 ```bash
 ./target/release/atari2m asm sw/atari/demo.asm -o demo.rom
@@ -186,6 +188,7 @@ ROM is not needed), a 6502 assembler, a test cartridge and the translator:
 ./target/release/atari2m translate demo.rom --name demo    # 6809 boot disk
 ./target/release/maszyna run --disk demo --video --ram 1024 --sound   # then B in the monitor
 ./target/release/atari2m side demo.rom                     # reference and Machine side by side
+./target/release/atari2m side basic --trace 3000           # Altirra BASIC; keys go to both sides
 ```
 
 ![The test cartridge: reference and the Machine side by side](docs/img/atari_side.png)
@@ -297,10 +300,10 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `nes2m translate GAME.nes [-o FILE.img \| --name NAME] [--listing FILE.asm] [--trace N]` | translate an NES game (mapper 0) to a 6809 boot disk |
 | `nes2m compare GAME.nes [--frames N] [--input SCRIPT\|@FILE] [--png DIR]` | run the reference NES and the translated game, compare frames, NMI states, register accesses |
 | `nes2m side GAME.nes [--scale N] [--frames N] [--png FILE]` | window: NES and the Machine side by side, same pad |
-| `atari2m play [GAME.rom\|GAME.car] [--scale N] [--frames N] [--png FILE] [--input SCRIPT\|@FILE] [--mute]` | run an Atari 800 cartridge in the reference emulator (window, or headless with `--frames`) |
-| `atari2m translate [GAME.rom] [-o FILE.img \| --name NAME] [--listing FILE.asm] [--trace N]` | translate an Atari 800 cartridge (with the system) to a 6809 boot disk |
-| `atari2m compare [GAME.rom] [--frames N] [--input SCRIPT\|@FILE] [--trace N]` | run the reference and the translated program, compare frames, NMI states, chip accesses |
-| `atari2m side [GAME.rom] [--scale N] [--frames N --png FILE] [--mute]` | window: reference Atari and the Machine side by side, same joystick |
+| `atari2m play [GAME.rom\|GAME.car\|basic] [--os OS] [--scale N] [--frames N] [--png FILE] [--input SCRIPT\|@FILE] [--mute]` | run an Atari 800 cartridge in the reference emulator (window, or headless with `--frames`) |
+| `atari2m translate [GAME.rom\|basic] [--os OS] [-o FILE.img \| --name NAME] [--listing FILE.asm] [--trace N]` | translate an Atari 800 cartridge (with the system) to a 6809 boot disk |
+| `atari2m compare [GAME.rom\|basic] [--os OS] [--frames N] [--input SCRIPT\|@FILE] [--trace N]` | run the reference and the translated program, compare frames, NMI states, chip accesses |
+| `atari2m side [GAME.rom\|basic] [--os OS] [--scale N] [--frames N --png FILE] [--input ...] [--mute]` | window: reference Atari and the Machine side by side, same joystick and keyboard |
 | `atari2m asm FILE.asm [-o FILE.rom]` | assemble a 6502 program into an 8 or 16 KB cartridge |
 | `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
 | `maszyna disk create NAME [--size KB] [--label T] [--boot prog.asm]` | create a disk in the library |
@@ -338,7 +341,7 @@ crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed dis
 crates/maszyna-pascal Pascal compiler (Pascal → 6809 assembly → PS/M .COM)
 crates/maszyna-nes    NES: 6502 → 6809 translator, reference NES emulator, comparisons
 crates/nes2m          the `nes2m` program: NES game → Machine boot disk, comparisons with the NES
-crates/maszyna-atari  Atari 800: reference emulator, the Machine's Atari OS, 6502 assembler, cartridges
+crates/maszyna-atari  Atari 800: reference emulator, AltirraOS/BASIC, the Machine's Atari OS, 6502 assembler, cartridges
 crates/atari2m        the `atari2m` program: running and assembling Atari cartridges
 tools/                NES game download script, cross-check against TetaNES
 rom/monitor.asm       ROM source (assembled automatically by `cargo build`)

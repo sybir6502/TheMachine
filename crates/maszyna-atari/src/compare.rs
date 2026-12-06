@@ -70,36 +70,159 @@ fn io_hook(c: u64, a: u16, v: u8, w: bool) {
     IOLOG.with(|l| l.borrow_mut().push((c, a, v, w)));
 }
 
-/// Ciąg stanów sterowania: (klatka, bity) – od VBI o podanym numerze.
-/// Bity: b0-3 joystick (góra, dół, lewo, prawo), b4 przycisk, b5 START, b6 SELECT, b7 OPTION.
+/// Ciąg stanów sterowania od VBI o podanym numerze klatki: joystick i konsola
+/// (bity: b0-3 joystick – góra, dół, lewo, prawo, b4 przycisk, b5 START, b6 SELECT,
+/// b7 OPTION) oraz klawiatura (kod klawisza Atari albo żaden).
 #[derive(Clone, Debug, Default)]
-pub struct Input(pub Vec<(u64, u8)>);
+pub struct Input {
+    pub bits: Vec<(u64, u8)>,
+    pub keys: Vec<(u64, Option<u8>)>,
+}
+
+/// Klatki trzymania i puszczenia klawisza przy wpisywaniu tekstu.
+const TYPE_HOLD: u64 = 3;
+const TYPE_GAP: u64 = 3;
+
+/// Kod klawiatury Atari dla znaku ASCII (b6 = Shift); małe litery jak wielkie.
+pub fn key_for_char(c: char) -> Option<u8> {
+    const LETTERS: [u8; 26] = [
+        0x3F, 0x15, 0x12, 0x3A, 0x2A, 0x38, 0x3D, 0x39, 0x0D, 0x01, 0x05, 0x00, 0x25, 0x23, 0x08, 0x0A, 0x2F, 0x28, 0x3E, 0x2D, 0x0B, 0x10, 0x2E, 0x16, 0x2B,
+        0x17,
+    ];
+    const DIGITS: [u8; 10] = [0x32, 0x1F, 0x1E, 0x1A, 0x18, 0x1D, 0x1B, 0x33, 0x35, 0x30];
+    const SH: u8 = 0x40;
+    Some(match c {
+        'A'..='Z' => LETTERS[c as usize - 'A' as usize],
+        'a'..='z' => LETTERS[c as usize - 'a' as usize],
+        '0'..='9' => DIGITS[c as usize - '0' as usize],
+        '\n' => 0x0C,
+        ' ' => 0x21,
+        ',' => 0x20,
+        '.' => 0x22,
+        ';' => 0x02,
+        '+' => 0x06,
+        '*' => 0x07,
+        '-' => 0x0E,
+        '=' => 0x0F,
+        '/' => 0x26,
+        '<' => 0x36,
+        '>' => 0x37,
+        '!' => 0x1F | SH,
+        '"' => 0x1E | SH,
+        '#' => 0x1A | SH,
+        '$' => 0x18 | SH,
+        '%' => 0x1D | SH,
+        '&' => 0x1B | SH,
+        '\'' => 0x33 | SH,
+        '@' => 0x35 | SH,
+        '(' => 0x30 | SH,
+        ')' => 0x32 | SH,
+        ':' => 0x02 | SH,
+        '?' => 0x26 | SH,
+        '_' => 0x0E | SH,
+        '[' => 0x20 | SH,
+        ']' => 0x22 | SH,
+        '^' => 0x07 | SH,
+        '|' => 0x0F | SH,
+        _ => return None,
+    })
+}
 
 impl Input {
-    /// Zapis typu "60:08,70:00" (klatka:bity szesnastkowo); `@plik` czyta z pliku.
+    /// Zapis: elementy oddzielone przecinkami lub końcami linii (albo spacjami):
+    /// `klatka:bity` (szesnastkowo), `klatka:kXX` (naciśnięcie klawisza o kodzie XX),
+    /// `klatka:k-` (puszczenie), `klatka:"tekst"` (wpisanie tekstu od tej klatki;
+    /// `\n` = Return, `\"` = cudzysłów). `@plik` czyta zapis z pliku.
     pub fn parse(s: &str) -> Result<Input, String> {
         let text = match s.strip_prefix('@') {
             Some(f) => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?,
             None => s.to_string(),
         };
-        let mut v = Vec::new();
-        for it in text.split([',', '\n', ' ']).filter(|t| !t.trim().is_empty()) {
-            let (f, b) = it.trim().split_once(':').ok_or(format!("skrypt wejścia: '{it}'"))?;
-            let f: u64 = f.trim().parse().map_err(|_| format!("skrypt wejścia: '{it}'"))?;
-            let b = u8::from_str_radix(b.trim(), 16).map_err(|_| format!("skrypt wejścia: '{it}'"))?;
-            v.push((f, b));
+        let mut inp = Input::default();
+        let c: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        let err = |i: usize| format!("skrypt wejścia: błąd przy znaku {}", i + 1);
+        while i < c.len() {
+            if matches!(c[i], ',' | ' ' | '\n' | '\r' | '\t') {
+                i += 1;
+                continue;
+            }
+            let st = i;
+            while i < c.len() && c[i].is_ascii_digit() {
+                i += 1;
+            }
+            let frame: u64 = c[st..i].iter().collect::<String>().parse().map_err(|_| err(st))?;
+            if c.get(i) != Some(&':') {
+                return Err(err(i));
+            }
+            i += 1;
+            match c.get(i) {
+                Some('"') => {
+                    i += 1;
+                    let mut f = frame;
+                    loop {
+                        let ch = match c.get(i) {
+                            None => return Err("skrypt wejścia: brak zamykającego cudzysłowu".into()),
+                            Some('"') => break,
+                            Some('\\') => {
+                                i += 1;
+                                match c.get(i) {
+                                    Some('n') => '\n',
+                                    Some(&o) => o,
+                                    None => return Err(err(i)),
+                                }
+                            }
+                            Some(&o) => o,
+                        };
+                        i += 1;
+                        let k = key_for_char(ch).ok_or(format!("skrypt wejścia: znak '{ch}' poza klawiaturą"))?;
+                        inp.keys.push((f, Some(k)));
+                        inp.keys.push((f + TYPE_HOLD, None));
+                        f += TYPE_HOLD + TYPE_GAP;
+                    }
+                    i += 1;
+                }
+                Some('k') => {
+                    i += 1;
+                    let st = i;
+                    while i < c.len() && (c[i].is_ascii_hexdigit() || c[i] == '-') {
+                        i += 1;
+                    }
+                    let t: String = c[st..i].iter().collect();
+                    let k = if t == "-" { None } else { Some(u8::from_str_radix(&t, 16).map_err(|_| err(st))?) };
+                    inp.keys.push((frame, k));
+                }
+                _ => {
+                    let st = i;
+                    while i < c.len() && c[i].is_ascii_hexdigit() {
+                        i += 1;
+                    }
+                    let t: String = c[st..i].iter().collect();
+                    inp.bits.push((frame, u8::from_str_radix(&t, 16).map_err(|_| err(st))?));
+                }
+            }
         }
-        v.sort();
-        Ok(Input(v))
+        inp.bits.sort_by_key(|e| e.0);
+        inp.keys.sort_by_key(|e| e.0);
+        Ok(inp)
     }
 
     pub fn bits_at(&self, frame: u64) -> u8 {
-        self.0.iter().rev().find(|(f, _)| *f <= frame).map_or(0, |&(_, b)| b)
+        self.bits.iter().rev().find(|(f, _)| *f <= frame).map_or(0, |&(_, b)| b)
+    }
+
+    pub fn key_at(&self, frame: u64) -> Option<u8> {
+        self.keys.iter().rev().find(|(f, _)| *f <= frame).and_then(|&(_, k)| k)
+    }
+
+    /// Stan sterowania od VBI klatki `frame`.
+    pub fn at(&self, frame: u64) -> Controls {
+        controls(self.bits_at(frame), self.key_at(frame))
     }
 
     /// Ustawia w karcie stan na następne VBI.
     pub fn apply(&self, card: &mut AtariCard) {
-        let c = controls(self.bits_at(card.frames_done + 1), None);
+        let c = self.at(card.frames_done + 1);
         if c != card.controls {
             card.controls_next = Some(c);
         }
@@ -111,8 +234,8 @@ pub fn controls(bits: u8, key: Option<u8>) -> Controls {
 }
 
 /// Przebieg wzorcowy.
-pub fn run_reference(cart: Option<Cart>, frames: usize, input: &Input, sample_rate: u32) -> Run {
-    let mut at = RefAtari::with_sample_rate(cart, sample_rate);
+pub fn run_reference(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &Input, sample_rate: u32) -> Run {
+    let mut at = RefAtari::with_os(cart, os, sample_rate);
     at.bus.snaps = Some(Vec::new());
     IOLOG.with(|l| l.borrow_mut().clear());
     at.bus.card.io_hook = Some(io_hook);

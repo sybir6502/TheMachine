@@ -720,6 +720,26 @@ impl Program {
         }
     }
 
+    /// Atari: zapis do RAM, który może czytać DMA obrazu (ANTIC czyta pamięć
+    /// sam, w chwili rysowania linii). Wzorzec zapisuje na początku rozkazu, więc
+    /// taki rozkaz zamyka segment: czas sprzed niego mija przed zapisem, a jego
+    /// cykle dochodzą w następnym oknie. Pomijane: strona zerowa, stos, zmienne
+    /// systemu (`$0000-$03FF`) i zapisy pod stały adres w ROM.
+    pub fn display_store(&self, i: &Insn) -> bool {
+        if !self.target.is_atari() || !i.op.mnem.writes_mem() {
+            return false;
+        }
+        match i.op.mode {
+            Mode::Abs => i.word() >= 0x0400 && i.word() < 0xC000 && !self.target.is_rom(i.word()),
+            Mode::Abx | Mode::Aby => {
+                let b = i.word() as u32;
+                b + 255 >= 0x0400 && b < 0xC000 && !(self.target.is_rom(i.word()) && self.target.is_rom((b + 255).min(0xFFFF) as u16))
+            }
+            Mode::Izx | Mode::Izy => true,
+            _ => false,
+        }
+    }
+
     /// Podział bloku na segmenty czasu; drugi wynik = indeks rozkazu oddawanego
     /// interpreterowi (lub długość bloku).
     pub fn segments(&self, start: u16) -> (Vec<Segment>, usize) {
@@ -741,6 +761,9 @@ impl Program {
                 cur.1 += c - 1;
                 segs.push(cur);
                 cur = (k + 1, 1, 1);
+            } else if self.display_store(i) {
+                segs.push(cur);
+                cur = (k + 1, c, c as u8);
             } else if matches!(i.op.mnem, Mnem::Cli | Mnem::Plp) {
                 // znacznik I może zostać skasowany: następne okno sprawdzi IRQ od nowa
                 // (6502 przyjmuje zgłoszone IRQ zaraz po CLI/PLP)

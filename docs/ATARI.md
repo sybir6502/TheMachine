@@ -13,7 +13,7 @@ Prace idą etapami:
 |---|---|---|
 | 1 | karta Atari, wzorcowy emulator, własny system operacyjny, kartridż testowy | **gotowy** |
 | 2 | tłumacz 6502 → 6809 uogólniony z NES-a, `atari2m translate` / `compare` / `side` | **gotowy** |
-| 3 | prawdziwe kartridże 8 i 16 KB | w planach |
+| 3 | prawdziwe kartridże 8 i 16 KB: AltirraOS i Altirra BASIC, klawiatura, kartridż 16 KB | **gotowy** |
 | 4 | pliki `.xex` i kartridże z przełączaniem banków | w planach |
 
 ![Kartridż testowy w atari2m](img/atari_demo.png)
@@ -31,8 +31,21 @@ cargo build --release
 ```
 
 Sterowanie: **strzałki** to joystick, **Spacja/Ctrl** to przycisk, **F2/F3/F4** to
-START/SELECT/OPTION, litery i cyfry to klawiatura Atari, **Esc** kończy.
-Bez pliku (`atari2m play`) startuje sam system i pokazuje „BRAK KARTRIDZA”.
+START/SELECT/OPTION, klawiatura PC to klawiatura Atari (litery, cyfry, znaki, Return,
+Backspace, Shift i Ctrl, CapsLock), **Esc** kończy.
+Bez pliku (`atari2m play`) startuje sam system: pod AltirraOS ekran edytora, pod
+systemem Maszyny (`--os maszyna`) napis „BRAK KARTRIDZA”.
+
+Altirra BASIC jest wbudowany – zamiast pliku wystarczy `basic`:
+
+```bash
+./target/release/atari2m play basic
+./target/release/atari2m compare basic --trace 2000 --frames 2000 --input '200:"10 FOR I=1 TO 10\nRUN\n"'
+./target/release/atari2m side basic --trace 3000
+```
+
+`--os` wybiera system operacyjny: `altirra` (domyślnie, AltirraOS 3.11), `maszyna`
+(mały system z tego repozytorium) albo plik z obrazem 10 KB od `$D800`.
 
 Bez okna (do testów i zrzutów):
 
@@ -40,8 +53,20 @@ Bez okna (do testów i zrzutów):
 ./target/release/atari2m play demo.rom --frames 200 --png demo.png --input 100:18,130:0a,160:00
 ```
 
-Skrypt `--input` to pary `klatka:bity` (szesnastkowo): b0 góra, b1 dół, b2 lewo,
-b3 prawo, b4 przycisk, b5 START, b6 SELECT, b7 OPTION. `@PLIK` czyta skrypt z pliku.
+Skrypt `--input` to wpisy `klatka:wartość`, rozdzielone przecinkiem, spacją lub nową
+linią. `@PLIK` czyta skrypt z pliku.
+
+| wpis | znaczenie |
+|---|---|
+| `100:18` | bity joysticka i konsoli (szesnastkowo): b0 góra, b1 dół, b2 lewo, b3 prawo, b4 przycisk, b5 START, b6 SELECT, b7 OPTION |
+| `100:k0C`, `120:k-` | naciśnięcie klawisza o kodzie Atari `$0C` (Return; `$40` = z Shift, `$80` = z Ctrl) i puszczenie klawisza |
+| `100:"RUN\n"` | tekst wpisywany od klatki 100: znak co 6 klatek (3 wciśnięty, 3 przerwy), `\n` to Return, `\"` cudzysłów, `\\` ukośnik |
+
+![Altirra BASIC: wzorzec i Maszyna](img/atari_basic.png)
+
+*`atari2m side basic`: program w Altirra BASIC wpisany skryptem `--input` (GRAPHICS 7,
+PLOT, DRAWTO, SOUND), z lewej wzorzec, z prawej BASIC i AltirraOS przetłumaczone na 6809.
+Obraz jest identyczny w każdej klatce.*
 
 ### Tłumaczenie na Maszynę
 
@@ -94,6 +119,9 @@ Ten sam kod układów działa we wzorcowym emulatorze i na szynie Maszyny.
   * RANDOM;
   * timery z IRQ;
   * klawiatura (KBCODE, SKSTAT);
+  * nadajnik szeregowy (SEROUT, przerwania „potrzebny bajt” i „nadawanie skończone”);
+    bez podłączonych urządzeń, więc SIO kończy się przekroczeniem czasu, jak w
+    prawdziwym Atari bez stacji dysków;
   * próbki dźwięku dla hosta.
 * **PIA**: joysticki przez PORTA (PACTL/DDR).
 * **Obraz**: 384×240 punktów w kolorach Atari (paleta 128 kolorów NTSC liczona z YIQ).
@@ -125,8 +153,22 @@ klawisza – z cyklami zabieranymi przez DMA i czekaniem po `WSYNC`.
 ## System operacyjny
 
 Kartridże korzystają z wektorów, rejestrów-cieni i procedur systemu Atari. ROM-u Atari
-nie można rozpowszechniać, więc Maszyna ma **własny system** (`crates/maszyna-atari/src/os.asm`,
-od `$D800`, asemblowany przy budowie). Robi to, czego potrzebuje typowy kartridż:
+nie można rozpowszechniać, więc są dwa wolne systemy (opcja `--os`):
+
+* **AltirraOS 3.11** (domyślny) – pełny zamiennik systemu Atari 400/800 autorstwa
+  Avery'ego Lee (edytor ekranowy, CIO, SIO, procedury matematyczne, zestaw znaków).
+  Razem z nim w repozytorium jest **Altirra BASIC** (kartridż 8 KB). Oba pliki
+  (`crates/maszyna-atari/roms/`) pochodzą ze źródeł emulatora atari800 i mają wolną
+  licencję (kopiowanie i modyfikacja dozwolone z zachowaniem noty o prawach autorskich,
+  szczegóły w `roms/README.md`).
+* **System Maszyny** (`--os maszyna`, `crates/maszyna-atari/src/os.asm`, asemblowany
+  przy budowie) – mały system napisany od zera, opisany niżej.
+
+Tłumacz dostaje od systemu punkty wejścia: procedury wpisane do wektorów w RAM
+(`VDSLST`…`CDTMA2`, `DOSVEC`, `DOSINI`). Odczytuje je z RAM wzorca po starcie systemu
+bez kartridża, więc działa to z każdym systemem.
+
+Własny system Maszyny robi to, czego potrzebuje typowy kartridż:
 
 * **Start**:
   * test pamięci (RAMTOP), czyszczenie RAM, domyślne wektory i kolory;
@@ -193,13 +235,26 @@ STA VDSLST+1`, `LDY #<p / LDX #>p / JSR SETVBV`). Dzięki temu procedury DLI i V
 kartridża są tłumaczone bez śladu wzorcowego. `--trace N` dokłada wejścia z przebiegu
 wzorca (wykonane rozkazy, cele skoków dynamicznych, rozkazy sięgające do układów).
 
-**Wyniki** (kartridż testowy, 300 klatek, z ruchem joysticka):
+**Zapis do pamięci obrazu.** ANTIC czyta pamięć sam, w chwili rysowania linii, a 6502
+zapisuje w określonym cyklu rozkazu. Przetłumaczony segment najpierw przesuwa czas o
+wszystkie swoje cykle, a potem wykonuje kod – zapis do pamięci ekranu mógłby więc trafić
+do linii, która powinna jeszcze pokazać starą wartość. Dlatego na Atari zapis do RAM
+(adres bezwzględny od `$0400`, indeksowany albo przez wskaźnik) zamyka segment: czas
+sprzed zapisu mija przed nim, a cykle samego rozkazu dochodzą w następnym oknie, jak
+przy dostępie do układów. Strona zerowa, stos i zmienne systemu (`$0000-$03FF`) nie
+dzielą segmentów.
 
-| | |
-|---|---|
-| tłumaczenie | 118 bloków, 511 rozkazów 6502 → 2952 B kodu 6809, 1 bank |
-| zgodność | 300/300 klatek, 562/562 NMI (DLI i VBI), wszystkie dostępy do układów |
-| potrzebne taktowanie 6809 | średnio ok. 4 MHz (sam system bez kartridża: ok. 4,7 MHz) |
+**Wyniki** (300 klatek kartridża testowego z ruchem joysticka; BASIC: wpisanie i
+uruchomienie programu z `FOR`/`PRINT`/`SQR`, 1600 klatek):
+
+| | kartridż testowy, system Maszyny | kartridż testowy, AltirraOS | Altirra BASIC + AltirraOS |
+|---|---|---|---|
+| tłumaczenie | 118 bloków, 511 rozkazów 6502, 1 bank | 828 bloków, 2468 rozkazów, 6 banków | 1952 bloki, 5267 rozkazów, 13 banków (z `--trace`: 2162 bloki, 14 banków) |
+| zgodność | 300/300 klatek, wszystkie NMI i dostępy do układów | to samo | 1600/1600 klatek, 1583/1583 NMI, 60 176 dostępów do układów |
+| taktowanie 6809 (średnio) | ok. 4,5 MHz | ok. 5 MHz | ok. 5,2 MHz (z `--trace`: 3,2 MHz) |
+
+Rysowanie w BASIC-u (GRAPHICS 7, `PLOT`/`DRAWTO`) wymaga chwilowo nawet ok. 25 MHz,
+średnio ok. 9 MHz.
 
 Przy `maszyna run` bez `--mhz` Maszyna dostaje tyle cykli 6809, ile trzeba, a czas
 płynie według zegara karty (59,9 klatki na sekundę).
@@ -207,15 +262,18 @@ płynie według zegara karty (59,9 klatki na sekundę).
 ## Pliki kartridży
 
 `.rom` (surowy obraz 8 KB od `$A000` albo 16 KB od `$8000`) i `.car` (nagłówek „CART”,
-typ 1 lub 2). Inne typy `.car` (z przełączaniem banków) dają czytelny błąd i przyjdą
+typ 1 lub 2). Kartridż 16 KB zajmuje `$8000-$BFFF`; jego dane (np. display lista i
+tekst) ANTIC czyta prosto z kartridża, także po tłumaczeniu. Inne typy `.car` (z przełączaniem banków) dają czytelny błąd i przyjdą
 w etapie 4.
 
 ## Testy
 
 `cargo test -p maszyna-atari -p maszyna-core --features maszyna-core/atari`:
 
-* tłumaczenie: system bez kartridża (120 klatek) i kartridż testowy (300 klatek)
-  identyczne ze wzorcem;
+* tłumaczenie identyczne ze wzorcem: system Maszyny bez kartridża (120 klatek),
+  kartridż testowy (300 klatek), kartridż 16 KB z display listą w dolnej połówce,
+  AltirraOS bez kartridża (90 klatek) i Altirra BASIC z programem wpisanym skryptem
+  (420 klatek, wynik `1 4 9` na ekranie);
 * tryb dziesiętny po tłumaczeniu: `ADC`/`SBC` ze znanym i nieznanym D, wszystkie
   przeniesienia, znaczniki przez `PHP`;
 * losowe programy 6502 w kartridżu (wszystkie stabilne rozkazy i tryby adresowania,
@@ -237,10 +295,15 @@ w etapie 4.
 ## Ograniczenia
 
 * Tylko NTSC.
-* Tłumaczenie: kartridże 8 i 16 KB bez przełączania banków (prawdziwe gry – etap 3).
+* Tłumaczenie: kartridże 8 i 16 KB bez przełączania banków (przełączanie banków i
+  pliki `.xex` – etap 4).
+* Duże programy (BASIC) potrzebują szybkiej Maszyny: średnio 5–9 MHz, chwilami więcej.
+  `--trace N` (wskazówki z przebiegu wzorca) zmniejsza udział interpretera.
 * Nieudokumentowane `RRA`/`ISC` w trybie dziesiętnym liczą binarnie (wzorzec tak samo).
 * Stos 6502 zawijany przez `$0100`/`$01FF` nie jest obsługiwany (jak na NES-ie).
 * Kod wykonywany z obszaru rejestrów układów czyta je bez dokładnego czasu.
-* Bez dysku i magnetofonu (SIO), bez edytora ekranowego i CIO, bez BASIC-a Atari.
-* Gry, które wołają procedury ROM Atari spoza tablicy skoków, nie zadziałają.
+* Bez stacji dysków i magnetofonu: SIO kończy się przekroczeniem czasu (BASIC nie
+  zapisze ani nie wczyta programu). Odbiornik szeregowy POKEY-a nie jest zrobiony.
+* System Maszyny (`--os maszyna`) nie ma edytora ekranowego ani CIO; gry wołające
+  procedury ROM spoza tablicy skoków działają tylko z AltirraOS.
 * Wiosła (POT) zwracają stałą wartość.

@@ -21,12 +21,16 @@ fn cart8(src: &str) -> Cart {
 
 /// Tłumaczy, uruchamia oba przebiegi i sprawdza zgodność.
 fn check(cart: Option<Cart>, frames: usize, input: &str) {
+    check_os(cart, maszyna_atari::os::rom(), frames, input, Options::default());
+}
+
+/// Jak [`check`], z podanym systemem operacyjnym i wskazówkami dla tłumacza.
+fn check_os(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &str, mut opts: Options) {
     let input = Input::parse(input).unwrap();
-    let mut opts = Options::default();
-    opts.entries.extend(maszyna_atari::os::entries());
+    opts.entries.extend(maszyna_atari::os::entries(os));
     let (data, base) = cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
-    let out = translate_atari(data, base, maszyna_atari::os::rom(), &opts).unwrap();
-    let r = run_reference(cart, frames, &input, 44100);
+    let out = translate_atari(data, base, os, &opts).unwrap();
+    let r = run_reference(cart, os, frames, &input, 44100);
     let m = run_machine(&out.disk, &monitor(), frames, &input, 44100, 1 << 40);
     assert!(m.error.is_none(), "{:?}", m.error);
     let rep = compare(&r, &m);
@@ -43,6 +47,71 @@ fn os_without_cartridge() {
 fn demo_cartridge() {
     let src = include_str!("../../../sw/atari/demo.asm");
     check(Some(cart8(src)), 300, "100:18,130:0a,160:00,200:10,210:00");
+}
+
+/// Kartridż 16 KB (`$8000-$BFFF`): display lista i tekst w dolnej połówce
+/// (czytane przez DMA ANTIC-a prosto z kartridża), kod w obu połówkach.
+#[test]
+fn cartridge_16k() {
+    let src = "
+SDLSTL  = $0230
+COLOR1  = $02C5
+COLOR2  = $02C6
+        .org $8000
+dl:     .byte $70, $70, $70, $42
+        .word text
+        .byte $02, $02, $41
+        .word dl
+text:   .byte $28, $25, $2C, $2C, $2F, $00, $11, $16, $2B
+        .ds 111
+low:    inc $0400
+        lda $0400
+        and #$0F
+        sta COLOR2
+        rts
+        .org $A000
+start:  lda #<dl
+        sta SDLSTL
+        lda #>dl
+        sta SDLSTL+1
+        lda #$0E
+        sta COLOR1
+@lp:    lda $14
+@w:     cmp $14
+        beq @w
+        jsr low
+        ldx $0400
+        stx $0401
+        jmp @lp
+init:   rts
+        .org $BFFA
+        .word start
+        .byte 0, 4
+        .word init
+";
+    let img = assemble(src).unwrap();
+    let cart = Cart::parse(&img.range(0x8000, 0xC000)).unwrap();
+    assert_eq!(cart.base, 0x8000);
+    check(Some(cart), 60, "");
+}
+
+/// AltirraOS bez kartridża (ekran edytora, „READY” z DOS-a nie ma).
+#[test]
+fn altirra_os() {
+    check_os(None, maszyna_atari::os::altirra(), 90, "", Options::default());
+}
+
+/// Altirra BASIC pod AltirraOS: program wpisany z klawiatury i uruchomiony.
+/// Wskazówki tłumacza (wykonane rozkazy, cele skoków, dostępy do układów)
+/// pochodzą z przebiegu wzorcowego, jak w `atari2m translate`.
+#[test]
+fn altirra_basic() {
+    let os = maszyna_atari::os::altirra();
+    let input = r#"100:"10 FOR I=1 TO 3:PRINT I*I:NEXT I\nRUN\n""#;
+    let frames = 420;
+    let cart = maszyna_atari::os::altirra_basic();
+    let opts = maszyna_atari::refatari::trace_hints(Some(cart.clone()), os, frames, &Input::parse(input).unwrap());
+    check_os(Some(cart), os, frames, input, opts);
 }
 
 /// ADC/SBC w trybie dziesiętnym: znany stan D (po SED/CLD w tym samym bloku)

@@ -1,5 +1,7 @@
 //! POKEY: 4 kanały dźwięku z licznikami wielomianowymi, timery z przerwaniami,
-//! klawiatura, liczby losowe (`RANDOM`). Rejestry `$D200-$D20F` (odbicia co 16 B).
+//! klawiatura, liczby losowe (`RANDOM`), nadajnik szeregowy (SIO bez podłączonych
+//! urządzeń: bajty wychodzą w takcie kanału 4, nic nie odpowiada).
+//! Rejestry `$D200-$D20F` (odbicia co 16 B).
 //!
 //! Wszystko jest liczone w cyklach procesora (1,79 MHz), więc wynik (także
 //! `RANDOM` i dźwięk) zależy tylko od czasu wirtualnego.
@@ -16,6 +18,12 @@ pub struct Pokey {
     pub irqst: u8,
     pub kbcode: u8,
     key_down: bool,
+    /// Nadajnik: pozostałe półbity bajtu w rejestrze przesuwnym (0 = wolny)
+    /// i bajt czekający w SEROUT.
+    ser_left: u32,
+    ser_pending: bool,
+    /// Liczba wysłanych bajtów.
+    pub ser_bytes: u32,
     counter: [u32; 4],
     out: [bool; 4],
     filt: [bool; 2],
@@ -53,6 +61,9 @@ impl Pokey {
             irqst: 0xFF,
             kbcode: 0xFF,
             key_down: false,
+            ser_left: 0,
+            ser_pending: false,
+            ser_bytes: 0,
             counter: [1; 4],
             out: [false; 4],
             filt: [false; 2],
@@ -112,7 +123,58 @@ impl Pokey {
 
     /// Przerwanie IRQ zgłoszone (i włączone).
     pub fn irq(&self) -> bool {
-        !self.irqst & self.irqen != 0
+        !self.status() & self.irqen != 0
+    }
+
+    /// IRQST z poziomem „nadawanie zakończone” (b3, aktywne zerem, nie zatrzaskiwane).
+    fn status(&self) -> u8 {
+        if self.ser_left == 0 && !self.ser_pending {
+            self.irqst & !0x08
+        } else {
+            self.irqst | 0x08
+        }
+    }
+
+    /// Bajt do rejestru przesuwnego: 10 bitów po dwa przepełnienia kanału 4;
+    /// „potrzebny następny bajt” (b4).
+    fn ser_load(&mut self) {
+        self.ser_pending = false;
+        self.ser_left = 20;
+        self.ser_bytes += 1;
+        if self.irqen & 0x10 != 0 {
+            self.irqst &= !0x10;
+        }
+    }
+
+    /// Cykle do najbliższego przepełnienia kanału `ch` (bez łączenia z sąsiednim).
+    fn cycles_to_under(&self, ch: usize) -> u32 {
+        let fast = match ch {
+            1 if self.audctl & 0x10 != 0 => self.audctl & 0x40 != 0,
+            3 if self.audctl & 0x08 != 0 => self.audctl & 0x20 != 0,
+            _ => (ch == 0 && self.audctl & 0x40 != 0) || (ch == 2 && self.audctl & 0x20 != 0),
+        };
+        let basep = if self.audctl & 1 != 0 { 114 } else { 28 };
+        let n = self.counter[ch].max(1);
+        if fast {
+            n
+        } else {
+            self.base + (n - 1) * basep
+        }
+    }
+
+    /// Cykle na pełny okres kanału `ch`.
+    fn period_cycles(&self, ch: usize) -> u32 {
+        let fast = match ch {
+            1 if self.audctl & 0x10 != 0 => self.audctl & 0x40 != 0,
+            3 if self.audctl & 0x08 != 0 => self.audctl & 0x20 != 0,
+            _ => (ch == 0 && self.audctl & 0x40 != 0) || (ch == 2 && self.audctl & 0x20 != 0),
+        };
+        let basep = if self.audctl & 1 != 0 { 114 } else { 28 };
+        if fast {
+            self.period(ch)
+        } else {
+            self.period(ch) * basep
+        }
     }
 
     fn period(&self, ch: usize) -> u32 {
@@ -138,18 +200,12 @@ impl Pokey {
             if self.irqen & bit == 0 || self.joined_lo(ch) {
                 continue;
             }
-            let fast = match ch {
-                1 if self.audctl & 0x10 != 0 => self.audctl & 0x40 != 0,
-                3 if self.audctl & 0x08 != 0 => self.audctl & 0x20 != 0,
-                _ => (ch == 0 && self.audctl & 0x40 != 0) || (ch == 2 && self.audctl & 0x20 != 0),
-            };
-            let n = self.counter[ch].max(1);
-            let t = if fast {
-                n
-            } else {
-                let basep = if self.audctl & 1 != 0 { 114 } else { 28 };
-                self.base + (n - 1) * basep
-            };
+            let t = self.cycles_to_under(ch);
+            best = Some(best.map_or(t, |b| b.min(t)));
+        }
+        // koniec bajtu w nadajniku: następny bajt (b4) albo koniec nadawania (b3)
+        if self.ser_left > 0 && self.irqen & 0x18 != 0 && !self.joined_lo(3) {
+            let t = self.cycles_to_under(3) + (self.ser_left - 1) * self.period_cycles(3);
             best = Some(best.map_or(t, |b| b.min(t)));
         }
         best
@@ -172,7 +228,7 @@ impl Pokey {
                 }
             }
             0x0D => 0, // SERIN
-            0x0E => self.irqst,
+            0x0E => self.status(),
             0x0F => 0xF3 | if self.key_down { 0 } else { 4 } | 8,
             _ => 0xFF,
         }
@@ -188,6 +244,14 @@ impl Pokey {
                 for ch in 0..4 {
                     self.counter[ch] = self.period(ch);
                     self.out[ch] = false;
+                }
+            }
+            0x0D => {
+                // SEROUT
+                if self.ser_left == 0 {
+                    self.ser_load();
+                } else {
+                    self.ser_pending = true;
                 }
             }
             0x0E => {
@@ -298,6 +362,12 @@ impl Pokey {
         for (ch, &u) in under.iter().enumerate() {
             if u {
                 self.fire(ch);
+            }
+        }
+        if under[3] && self.ser_left > 0 {
+            self.ser_left -= 1;
+            if self.ser_left == 0 && self.ser_pending {
+                self.ser_load();
             }
         }
         let lv = self.level();

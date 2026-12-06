@@ -30,17 +30,52 @@ pub fn rom() -> &'static [u8] {
     })
 }
 
-/// Procedury systemu wywoływane przez wektory w RAM (`VDSLST`...`CDTMA2`):
-/// punkty wejścia dla tłumacza, który sam nie widzi skoków przez te wektory.
-pub fn entries() -> Vec<u16> {
-    static E: OnceLock<Vec<u16>> = OnceLock::new();
-    E.get_or_init(|| {
-        let img = assemble(SOURCE).unwrap_or_else(|e| panic!("os.asm: {e}"));
-        let t = img.sym("vectab") as usize;
-        let mut v: Vec<u16> = (0..21).map(|k| u16::from_le_bytes([img.mem[t + 2 * k], img.mem[t + 2 * k + 1]])).filter(|&a| a >= OS_BASE).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
-    })
-    .clone()
+/// AltirraOS 3.11 dla Atari 400/800 (Avery Lee, licencja w `roms/README.md`).
+pub fn altirra() -> &'static [u8] {
+    include_bytes!("../roms/altirraos_800.rom")
+}
+
+/// Altirra BASIC 1.58 – kartridż 8 KB (Avery Lee, licencja w `roms/README.md`).
+pub fn altirra_basic() -> crate::cart::Cart {
+    crate::cart::Cart::parse(include_bytes!("../roms/altirra_basic.rom")).expect("altirra_basic.rom")
+}
+
+/// System według nazwy (`maszyna`, `altirra`) albo pliku (10 KB, `$D800-$FFFF`).
+pub fn by_name(name: &str) -> Result<&'static [u8], String> {
+    match name {
+        "maszyna" => Ok(rom()),
+        "altirra" => Ok(altirra()),
+        path => {
+            let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            if data.len() != OS_SIZE {
+                return Err(format!("{path}: system operacyjny Atari 400/800 ma 10 KB ($D800-$FFFF), plik ma {} B", data.len()));
+            }
+            Ok(Box::leak(data.into_boxed_slice()))
+        }
+    }
+}
+
+/// Procedury systemu wywoływane przez wektory w RAM (`VDSLST`...`CDTMA2`, `DOSVEC`,
+/// `DOSINI`): punkty wejścia dla tłumacza, który sam nie widzi skoków przez te wektory.
+/// Odczytane z RAM po krótkim starcie systemu (bez kartridża) we wzorcu.
+pub fn entries(os: &'static [u8]) -> Vec<u16> {
+    let mut at = crate::refatari::RefAtari::with_os(None, os, 0);
+    // system czyści RAM i ustawia wektory dopiero po kilkunastu klatkach: czekaj na
+    // VVBLKI (`$0222`), potem jeszcze dwie klatki
+    let mut left = None;
+    for _ in 0..120 {
+        if !at.run_frame() || left == Some(0) {
+            break;
+        }
+        left = match left {
+            Some(n) => Some(n - 1),
+            None if at.bus.ram[0x222] != 0 || at.bus.ram[0x223] != 0 => Some(2),
+            None => None,
+        };
+    }
+    let word = |a: usize| u16::from_le_bytes([at.bus.ram[a], at.bus.ram[a + 1]]);
+    let mut v: Vec<u16> = (0x200..0x230).step_by(2).chain([0x0A, 0x0C]).map(word).filter(|&a| a >= OS_BASE).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
