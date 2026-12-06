@@ -111,52 +111,7 @@ RTS2    CLRA
 ;  Blok w banku (X >= $C000): włącza jego stronę w oknie 3. Niszczy A, B.
 ;  Tablice: 2 bajty adresu (4 strony) i 1 bajt banku (2 strony) na adres $8000-$FFFF.
 ; ---------------------------------------------------------------------
-LOOKUP  CMPA #$80
-        BLO LK_NONE
-        ANDA #$7F
-        STD R_LKO               ; przesunięcie od $8000
-        ASLB
-        ROLA                    ; D = 2*(adres-$8000), 0-$FFFE
-        PSHS A
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        ADDA #DTABPG
-        STA MMU2
-        PULS A
-        ANDA #$3F
-        ORA #$80
-        TFR D,X
-        LDX ,X
-        CMPX #$C000
-        BLO LK_FIX
-        LDD R_LKO               ; bank: strona DBNKPG + przesunięcie/16K
-        PSHS A
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        LSRA
-        ADDA #DBNKPG
-        STA MMU2
-        PULS A
-        ANDA #$3F
-        ORA #$80
-        PSHS X
-        TFR D,X
-        LDB ,X
-        STB MMU3
-        PULS X
-LK_FIX  LDA R_W2
-        STA MMU2
-        CMPX #0
-        RTS
-LK_NONE LDX #0
-        RTS
+{LOOKUP}
 
 ;  Daleki skok do bloku w innym banku: za JSR strona (FCB) i adres (FDB).
 ;  Zachowuje wszystkie rejestry i znaczniki.
@@ -582,7 +537,7 @@ MAPWR   PSHS CC,D,X
         LDA ,X
         CMPA #$FF
         BEQ MWR_IO
-        LDB R_EA+1
+{MWGUARD}        LDB R_EA+1
         TFR D,X
         LDB 2,S
         STB ,X

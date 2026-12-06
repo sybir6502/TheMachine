@@ -7,8 +7,6 @@
 //! pamięć Atari `$0000-$BFFF` (strona 0-7 bajt po bajcie, reszta sumą kontrolną)
 //! i suma kontrolna dźwięku – oraz każdy dostęp do rejestru układu.
 
-use crate::cart::Cart;
-use crate::refatari::RefAtari;
 use maszyna_core::devices::atari::{AtariCard, Controls};
 use maszyna_core::{Machine, RamDisk, Terminal};
 use std::collections::VecDeque;
@@ -234,8 +232,8 @@ pub fn controls(bits: u8, key: Option<u8>) -> Controls {
 }
 
 /// Przebieg wzorcowy.
-pub fn run_reference(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &Input, sample_rate: u32) -> Run {
-    let mut at = RefAtari::with_os(cart, os, sample_rate);
+pub fn run_reference(sw: &crate::Software, frames: usize, input: &Input, sample_rate: u32) -> Run {
+    let mut at = sw.boot(sample_rate);
     at.bus.snaps = Some(Vec::new());
     IOLOG.with(|l| l.borrow_mut().clear());
     at.bus.card.io_hook = Some(io_hook);

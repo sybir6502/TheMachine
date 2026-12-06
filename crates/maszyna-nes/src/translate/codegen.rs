@@ -89,6 +89,8 @@ pub struct Gen<'a> {
     dflag: Option<bool>,
     /// Program może włączyć tryb dziesiętny (ma rozkaz SED, a platforma go obsługuje).
     may_decimal: bool,
+    /// Znaczniki ważności stron kodu w RAM bieżącego bloku.
+    guard_pages: Vec<u8>,
     pub stats: GenStats,
 }
 
@@ -162,6 +164,7 @@ impl<'a> Gen<'a> {
             nz: NzFrom::default(),
             dflag: None,
             may_decimal: prog.target.decimal() && prog.insns.values().any(|i| i.op.mnem == crate::opcodes::Mnem::Sed),
+            guard_pages: Vec::new(),
             stats: GenStats::default(),
         }
     }
@@ -377,7 +380,7 @@ impl<'a> Gen<'a> {
             Mode::Abx | Mode::Aby => {
                 let b = i.word();
                 let rh = self.r(if i.op.mode == Mode::Abx { 0 } else { 2 });
-                match self.linear(b) {
+                match self.write_linear(b) {
                     Some((m, ram)) => {
                         self.i(format!("LDX >${rh:04X}"), 3);
                         Some((Opnd::IdxX(m), FN | FZ | FV, ram))
@@ -392,6 +395,47 @@ impl<'a> Gen<'a> {
     // ------------------------------------------------------------------
     // Okna czasu
     // ------------------------------------------------------------------
+
+    /// Kod w RAM: wejście do bloku sprawdza znaczniki ważności jego stron; strona
+    /// zmieniona od tłumaczenia – blok wykonuje interpreter. Zachowuje A i CC
+    /// (TST nie zmienia C; N i Z chronione, gdy żywe). Zwraca rozmiar kodu.
+    fn ram_guard(&mut self, start: u16) -> u32 {
+        if self.guard_pages.is_empty() {
+            return 0;
+        }
+        let n0: u32 = self.lines.iter().map(|l| l.size as u32).sum();
+        let nz = self.live_in(start) & (FN | FZ) != 0;
+        let (bad, ok) = (self.local(), self.local());
+        if nz {
+            self.i("PSHS CC", 2);
+        }
+        let flags = self.prog.target.rb + 0x80;
+        for s in self.guard_pages.clone() {
+            self.i(format!("TST >${:04X}", flags + s as u16), 3);
+            self.i(format!("BNE {bad}"), 2);
+        }
+        if nz {
+            self.i("PULS CC", 2);
+        }
+        self.i(format!("BRA {ok}"), 2);
+        self.label(&bad);
+        if nz {
+            self.i("PULS CC", 2);
+        }
+        self.i("JSR RT_GOINT", 3);
+        self.i(format!("FDB ${start:04X}"), 2);
+        self.label(&ok);
+        self.lines.iter().map(|l| l.size as u32).sum::<u32>() - n0
+    }
+
+    /// Zakres indeksowany `[b, b+255]` do zapisu bez biblioteki (nie dotyka stron
+    /// kodu w RAM, pilnowanych przez `MAPWR`).
+    fn write_linear(&self, b: u16) -> Option<(u16, bool)> {
+        if self.prog.touches_guarded(b) {
+            return None;
+        }
+        self.linear(b)
+    }
 
     fn window(&mut self, n: u32, pc: u16, pending: u8) {
         assert!(n <= 0x7F, "segment za długi: {n} cykli");
@@ -442,6 +486,17 @@ impl<'a> Gen<'a> {
         self.label(&lab);
         let body = format!("{lab}B");
         let first_n = segs[0].1;
+        // kod w RAM: znaczniki ważności stron bloku
+        let mut gp: Vec<u8> = Vec::new();
+        for i in &insns {
+            for s in self.prog.guard_pages(i) {
+                if !gp.contains(&s) {
+                    gp.push(s);
+                }
+            }
+        }
+        self.guard_pages = gp;
+        self.ram_guard(start);
         self.window(first_n, start, 0);
         self.label(&body);
 
@@ -518,12 +573,13 @@ impl<'a> Gen<'a> {
                 // odległość do początku ciała bloku
                 let dist: u32 = self.lines[body_start..].iter().map(|l| l.size as u32).sum();
                 self.label(&l);
+                let gsize = self.ram_guard(start);
                 if let Some((p, st)) = v.idle {
                     let base = if st { 0xFEA0 } else { 0xFE80 };
                     self.i(format!("JSR >${:04X}", base + p as u16), 3);
                 }
                 self.window(n + v.penalty as u32, start, v.penalty);
-                let back = dist + 3 + if v.idle.is_some() { 3 } else { 0 } + 2;
+                let back = dist + gsize + 3 + if v.idle.is_some() { 3 } else { 0 } + 2;
                 if back <= 120 {
                     self.i(format!("BRA {body}"), 2);
                 } else {
@@ -799,7 +855,7 @@ impl<'a> Gen<'a> {
             Sta | Stx | Sty | Sax => {
                 let b_value = m != Sta;
                 let c_free = live & FC == 0;
-                if matches!(i.op.mode, Mode::Izy | Mode::Izx) || (matches!(i.op.mode, Mode::Abx | Mode::Aby) && self.linear(i.word()).is_none()) {
+                if matches!(i.op.mode, Mode::Izy | Mode::Izx) || (matches!(i.op.mode, Mode::Abx | Mode::Aby) && self.write_linear(i.word()).is_none()) {
                     // zapis przez procedurę (zachowuje A i CC); wartość w A
                     let f = match i.op.mode {
                         Mode::Izy => "IZY_STA",

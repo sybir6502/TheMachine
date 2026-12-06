@@ -11,7 +11,6 @@ use maszyna_atari::cart::Cart;
 use maszyna_atari::compare::{compare, run_machine, run_reference, Input};
 use maszyna_atari::refatari::trace_hints;
 use maszyna_nes::opcodes::{decode, Mnem, Mode};
-use maszyna_nes::translate::translate_atari;
 
 struct Rng(u64);
 impl Rng {
@@ -178,11 +177,11 @@ fn random_programs_match_reference() {
         // wejścia dynamiczne z krótszego przebiegu (NMI wraca też w miejsca nieoznaczone);
         // rozkazy pośrednie sięgające do układów z pełnego (losowy kod zmienia wskaźniki –
         // bez wskazówki taki dostęp jest poprawny, ale nie co do cyklu)
-        let mut hints = trace_hints(Some(cart.clone()), maszyna_atari::os::rom(), frames / 4, &input);
-        hints.io_sites = trace_hints(Some(cart.clone()), maszyna_atari::os::rom(), frames, &input).io_sites;
-        hints.entries.extend(maszyna_atari::os::entries(maszyna_atari::os::rom()));
-        let out = translate_atari(&cart.data, cart.base, maszyna_atari::os::rom(), &hints).unwrap_or_else(|e| panic!("ziarno {seed}: {e}"));
-        let r = run_reference(Some(cart), maszyna_atari::os::rom(), frames, &input, 44100);
+        let sw = maszyna_atari::Software::cart(Some(cart), maszyna_atari::os::rom());
+        let mut hints = trace_hints(&sw, frames / 4, &input);
+        hints.io_sites = trace_hints(&sw, frames, &input).io_sites;
+        let out = sw.translate(&hints).unwrap_or_else(|e| panic!("ziarno {seed}: {e}"));
+        let r = run_reference(&sw, frames, &input, 44100);
         let m = run_machine(&out.disk, &mon, frames, &input, 44100, 4_000_000_000);
         assert!(m.error.is_none(), "ziarno {seed}: {:?}", m.error);
         let rep = compare(&r, &m);

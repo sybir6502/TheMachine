@@ -111,7 +111,15 @@ pub struct AtariCard {
     /// Pamięć karty `$FC00-$FDFF` (zmienne i stos biblioteki tłumaczonego programu –
     /// wspólne dla wszystkich banków kodu w oknie 3).
     pub sram: [u8; SRAM_SIZE],
+    /// Port programu: plik (np. `.xex`) czytany przez 6502 bajt po bajcie spod `$D100`
+    /// (`$D101` = 1, dopóki zostały bajty). Na Maszynie wgrywany przez `$FF8D`/`$FF8F`.
+    program: [u8; PROGRAM_MAX],
+    program_len: usize,
+    program_pos: usize,
 }
+
+/// Największy plik w porcie programu.
+pub const PROGRAM_MAX: usize = 0x10000;
 
 /// Pamięć karty pod `$FC00`.
 pub const SRAM_BASE: u16 = 0xFC00;
@@ -159,11 +167,26 @@ impl AtariCard {
             stats: CardStats::default(),
             io_hook: None,
             sram: [0; SRAM_SIZE],
+            program: [0; PROGRAM_MAX],
+            program_len: 0,
+            program_pos: 0,
         }
+    }
+
+    /// Wstawia plik do portu programu (`false`, gdy za duży).
+    pub fn set_program(&mut self, data: &[u8]) -> bool {
+        if data.len() > PROGRAM_MAX {
+            return false;
+        }
+        self.program[..data.len()].copy_from_slice(data);
+        self.program_len = data.len();
+        self.program_pos = 0;
+        true
     }
 
     /// Stan po włączeniu zasilania.
     pub fn power_on(&mut self) {
+        self.program_pos = 0;
         self.antic.power_on();
         self.gtia.power_on();
         self.pokey.power_on();
@@ -340,6 +363,7 @@ impl AtariCard {
     pub fn canon(addr: u16) -> u16 {
         addr & match addr >> 8 {
             0xD0 => 0xFF1F,
+            0xD1 => 0xFF01,
             0xD3 => 0xFF03,
             _ => 0xFF0F,
         }
@@ -369,6 +393,17 @@ impl AtariCard {
                 _ => self.pbctl & 0x3F,
             },
             0xD4 => self.antic.read(r, self.line),
+            0xD1 => {
+                let left = self.program_pos < self.program_len;
+                if r & 1 != 0 {
+                    left as u8
+                } else if left {
+                    self.program_pos += 1;
+                    self.program[self.program_pos - 1]
+                } else {
+                    0xFF
+                }
+            }
             _ => 0xFF,
         }
     }
@@ -403,7 +438,7 @@ impl AtariCard {
 
     /// Czy adres Atari to rejestr układu (a nie pamięć)?
     pub fn is_io(addr: u16) -> bool {
-        matches!(addr >> 8, 0xD0 | 0xD2 | 0xD3 | 0xD4)
+        matches!(addr >> 8, 0xD0..=0xD4)
     }
 }
 
@@ -528,13 +563,14 @@ impl AtariCard {
         self.enabled && ((SRAM_BASE..=0xFEFF).contains(&addr) || (0xFF80..=0xFFEF).contains(&addr))
     }
 
-    /// Adres Atari rejestru układu spod adresu Maszyny `$FFA0-$FFE3`.
+    /// Adres Atari rejestru układu spod adresu Maszyny `$FFA0-$FFE5`.
     fn atari_addr(off: u16) -> Option<u16> {
         match off {
             0x20..=0x3F => Some(0xD000 + off - 0x20),
             0x40..=0x4F => Some(0xD200 + off - 0x40),
             0x50..=0x5F => Some(0xD400 + off - 0x50),
             0x60..=0x63 => Some(0xD300 + off - 0x60),
+            0x64..=0x65 => Some(0xD100 + off - 0x64),
             _ => None,
         }
     }
@@ -621,6 +657,16 @@ impl AtariCard {
                 }
             }
             0x10..=0x13 => self.mem_pages[(off - 0x10) as usize] = val,
+            0x0D => {
+                if val == 0xA5 {
+                    self.program_len = 0;
+                    self.program_pos = 0;
+                }
+            }
+            0x0F if self.program_len < PROGRAM_MAX => {
+                self.program[self.program_len] = val;
+                self.program_len += 1;
+            }
             _ => {}
         }
     }

@@ -17,12 +17,26 @@ pub struct Image {
     pub mem: Vec<u8>,
     pub used: Vec<bool>,
     pub symbols: HashMap<String, u16>,
+    /// Ciągłe kawałki kodu i danych w kolejności ze źródła (adres, bajty).
+    pub segments: Vec<(u16, Vec<u8>)>,
 }
 
 impl Image {
     /// Bajty z zakresu `[from, to)`.
     pub fn range(&self, from: u16, to: u32) -> Vec<u8> {
         self.mem[from as usize..to as usize].to_vec()
+    }
+
+    /// Plik `.xex`: segmenty w kolejności ze źródła (np. segment z `INITAD` za
+    /// kodem, który ma zostać wywołany).
+    pub fn xex(&self) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xFF];
+        for (start, data) in &self.segments {
+            out.extend_from_slice(&start.to_le_bytes());
+            out.extend_from_slice(&(start + data.len() as u16 - 1).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+        out
     }
 
     pub fn sym(&self, name: &str) -> u16 {
@@ -258,6 +272,7 @@ pub fn assemble(src: &str) -> Result<Image, String> {
     let mut a = Asm { syms: HashMap::new(), known_all: false, final_pass: false, pc: 0, global: String::new(), changed: true, defined: Default::default() };
     let mut mem = vec![0u8; 0x10000];
     let mut used = vec![false; 0x10000];
+    let mut segments: Vec<(u16, Vec<u8>)> = Vec::new();
     for pass in 0..12 {
         // ostatni przebieg wymusza zgłoszenie nieznanych symboli
         a.final_pass = (pass > 0 && !a.changed && a.known_all) || pass == 11;
@@ -308,6 +323,10 @@ pub fn assemble(src: &str) -> Result<Image, String> {
                     let p = a.pc as usize & 0xFFFF;
                     mem[p] = b;
                     used[p] = true;
+                    match segments.last_mut() {
+                        Some((s, d)) if *s as usize + d.len() == p => d.push(b),
+                        _ => segments.push((p as u16, vec![b])),
+                    }
                 }
                 a.pc += 1;
             };
@@ -424,7 +443,7 @@ pub fn assemble(src: &str) -> Result<Image, String> {
             }
         }
         if a.final_pass {
-            return Ok(Image { mem, used, symbols: a.syms });
+            return Ok(Image { mem, used, symbols: a.syms, segments });
         }
     }
     Err("asembler: wartości symboli się nie ustalają".into())

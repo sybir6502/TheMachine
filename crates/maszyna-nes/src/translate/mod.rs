@@ -75,21 +75,39 @@ pub fn prg_pages(t: &Target) -> [u8; 2] {
 pub struct Pages {
     pub banks: usize,
     pub dtab: u8,
+    pub ndtab: u8,
     pub dbnk: u8,
+    pub ndbnk: u8,
     pub rev: u8,
     pub chr: u8,
+    /// Atari, kod w RAM: oczekiwana zawartość stron kodu (64 strony 6502 na stronę
+    /// Maszyny), potem mapy bajtów kodu i liczniki niezgodności.
+    pub gexp: u8,
+    pub gbit: u8,
+    /// Atari: plik portu programu.
+    pub xpg: u8,
     pub total: u8,
 }
 
 impl Pages {
-    pub fn new(bank0: u8, banks: usize) -> Pages {
+    /// `atari`: tablice skoków na całe 64 KB (kod także w RAM), `nguard` – strony
+    /// kodu w RAM, `nprog` – strony pliku programu.
+    pub fn new(bank0: u8, banks: usize, atari: bool, nguard: usize, nprog: usize) -> Pages {
+        let (ndtab, ndbnk) = if atari { (8, 4) } else { (4, 2) };
         let dtab = bank0 + banks as u8;
-        let dbnk = dtab + 4;
-        let rev = dbnk + 2;
+        let dbnk = dtab + ndtab;
+        let rev = dbnk + ndbnk;
         let chr = rev + 1 + banks as u8;
-        Pages { banks, dtab, dbnk, rev, chr, total: chr + 1 }
+        let gexp = chr + 1;
+        let ngexp = nguard.div_ceil(64) as u8;
+        let gbit = gexp + ngexp;
+        let xpg = gbit + (nguard > 0) as u8;
+        Pages { banks, dtab, ndtab, dbnk, ndbnk, rev, chr, gexp, gbit, xpg, total: xpg + nprog as u8 }
     }
 }
+
+/// Najwięcej stron 6502 z kodem w RAM (znaczniki ważności w pamięci karty).
+pub const MAX_GUARD: usize = 128;
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -99,6 +117,8 @@ pub struct Options {
     pub executed: BTreeSet<u16>,
     /// Rozkazy z adresowaniem pośrednim, które w przebiegu wzorcowym sięgały do urządzeń.
     pub io_sites: BTreeSet<u16>,
+    /// Atari: kod ładowany do RAM (adres, bajty – w kolejności ładowania).
+    pub ram_code: Vec<(u16, Vec<u8>)>,
 }
 
 pub struct Output {
@@ -181,17 +201,70 @@ pub fn translate(rom: &Rom, opts: &Options) -> Result<Output, String> {
 
 /// Tłumaczy program Atari 800: kartridż (`cart` od `base`, może być pusty) i system
 /// operacyjny `os` (koniec pod `$FFFF`).
-pub fn translate_atari(cart: &[u8], base: u16, os: &[u8], opts: &Options) -> Result<Output, String> {
-    let t = Target::atari(cart, base, os);
+pub fn translate_atari(cart: &[u8], base: u16, os: &[u8], program: &[u8], opts: &Options) -> Result<Output, String> {
+    let mut t = Target::atari(cart, base, os);
+    t.program = program.to_vec();
+    t.add_ram_code(&opts.ram_code);
     translate_target(&t, None, opts)
 }
 
 /// Tłumaczy kod opisany przez `t` (`rom` – dane gry NES: CHR, odbicia).
-pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result<Output, String> {
-    let atari = t.is_atari();
-    let b0 = bank0(t);
+pub fn translate_target(t0: &Target, rom: Option<&Rom>, opts: &Options) -> Result<Output, String> {
+    let atari = t0.is_atari();
+    let b0 = bank0(t0);
     let max_banks = if atari { MAX_BANKS_ATARI } else { MAX_BANKS };
-    let prog = Program::discover(t.clone(), &opts.entries, &opts.executed, &opts.io_sites);
+    // kod w RAM zmieniany zapisem pod stały adres (np. `STA rozkaz+1`): ten rozkaz
+    // wykonuje interpreter, następny staje się wejściem bloku
+    let mut tt = t0.clone();
+    let mut extra = opts.entries.clone();
+    let mut prog = loop {
+        let prog = Program::discover(tt.clone(), &extra, &opts.executed, &opts.io_sites);
+        let mut owner: HashMap<u16, u16> = HashMap::new();
+        for i in prog.insns.values() {
+            for k in 0..i.len() {
+                let a = i.addr.wrapping_add(k);
+                if tt.ram_code[a as usize] {
+                    owner.insert(a, i.addr);
+                }
+            }
+        }
+        let vol: BTreeSet<u16> = prog
+            .insns
+            .values()
+            .filter(|i| i.op.mnem.writes_mem() && i.op.mode == crate::opcodes::Mode::Abs)
+            .filter_map(|i| owner.get(&i.word()).copied())
+            .collect();
+        if vol.is_empty() {
+            break prog;
+        }
+        for a in vol {
+            let i = prog.insns[&a];
+            for k in 0..i.len() {
+                tt.ram_code[a.wrapping_add(k) as usize] = false;
+            }
+            extra.insert(i.next());
+        }
+    };
+    let t = &tt;
+    // strony kodu w RAM: znaczniki ważności i oczekiwana zawartość
+    let mut code_byte = vec![false; 0x10000];
+    for i in prog.insns.values() {
+        for k in 0..i.len() {
+            let a = i.addr.wrapping_add(k) as usize;
+            if t.ram_code[a] {
+                code_byte[a] = true;
+            }
+        }
+    }
+    let guard_pages: BTreeSet<u8> = (0..0x10000).filter(|&a| code_byte[a]).map(|a| (a >> 8) as u8).collect();
+    if guard_pages.len() > MAX_GUARD {
+        return Err(format!("kod w RAM zajmuje {} stron po 256 B (najwięcej {MAX_GUARD})", guard_pages.len()));
+    }
+    prog.guard_slots = guard_pages.iter().enumerate().map(|(k, &p)| (p, k as u8)).collect();
+    // strona ważna na starcie, gdy jej bajty kodu są zerami (RAM po włączeniu)
+    prog.guard_init = guard_pages.iter().map(|&p| (0..256usize).any(|lo| code_byte[(p as usize) << 8 | lo] && t.image[(p as usize) << 8 | lo] != 0) as u8).collect();
+    let nguard = guard_pages.len();
+    let nprog = t.program.len().div_ceil(0x4000);
 
     // warianty wejść dla skoków warunkowych
     let mut variants: BTreeMap<u16, BTreeSet<Variant>> = BTreeMap::new();
@@ -230,7 +303,7 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
     let block_idx: HashMap<u16, usize> = blocks.iter().enumerate().map(|(i, b)| (b.addr, i)).collect();
 
     // biblioteka: rozmiar (asemblacja próbna)
-    let rt_probe = runtime_source(t, rom, &prog, Pages::new(b0, 1), &[0; 64]);
+    let rt_probe = runtime_source(t, rom, &prog, Pages::new(b0, 1, atari, nguard, nprog), &[0; 64]);
     let rt = maszyna_asm::assemble(&rt_probe).map_err(asm_err)?;
     let rt_end = rt.symbol("RT_END").ok_or("brak RT_END")?;
     let lib_limit = if atari { 0xF400u32 } else { TRAMP as u32 - 0x40 };
@@ -348,7 +421,7 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
         }
     }
     let nbanks = placement.iter().filter_map(|p| p.0.bank()).max().map_or(0, |k| k + 1);
-    let pages = Pages::new(b0, nbanks);
+    let pages = Pages::new(b0, nbanks, atari, nguard, nprog);
     if pages.total > if atari { 64 } else { 32 } {
         return Err(format!("za dużo banków kodu ({nbanks})"));
     }
@@ -479,18 +552,19 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
     }
 
     // tablice skoków dynamicznych: adres 6809 i bank dla każdego adresu NES $8000-$FFFF
-    let mut dtab = vec![0u8; 0x10000];
-    let mut dbnk = vec![0u8; 0x8000];
+    let tbase = if atari { 0 } else { 0x8000 };
+    let mut dtab = vec![0u8; pages.ndtab as usize * 0x4000];
+    let mut dbnk = vec![0u8; pages.ndbnk as usize * 0x4000];
     let mut entries = BTreeMap::new();
     let mut entry_banks = BTreeMap::new();
     for (bi, b) in blocks.iter().enumerate() {
         let l = b.addr;
         let (reg, _) = placement[bi];
         let a = sym(&codegen::entry_label(l), reg).unwrap();
-        let i = (l as usize - 0x8000) * 2;
+        let i = (l as usize - tbase) * 2;
         dtab[i..i + 2].copy_from_slice(&a.to_be_bytes());
         let page = reg.bank().map_or(0, |k| b0 + k as u8);
-        dbnk[l as usize - 0x8000] = page;
+        dbnk[l as usize - tbase] = page;
         entries.insert(l, a);
         entry_banks.insert(l, page);
     }
@@ -570,14 +644,43 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
             pages_out.push((b0 + k as u8, page_of(a, 0xC000)));
         }
     }
-    for k in 0..4 {
-        pages_out.push((pages.dtab + k, dtab[k as usize * 0x4000..(k as usize + 1) * 0x4000].to_vec()));
+    for (k, c) in dtab.chunks(0x4000).enumerate() {
+        pages_out.push((pages.dtab + k as u8, c.to_vec()));
     }
-    for k in 0..2 {
-        pages_out.push((pages.dbnk + k, dbnk[k as usize * 0x4000..(k as usize + 1) * 0x4000].to_vec()));
+    for (k, c) in dbnk.chunks(0x4000).enumerate() {
+        pages_out.push((pages.dbnk + k as u8, c.to_vec()));
+    }
+    // kod w RAM: oczekiwane strony (slot k: strona gexp + k/64, od (k%64)*256),
+    // mapy bajtów kodu (od 32*k) i liczniki niezgodności (od $1000+2k; RAM na
+    // starcie jest wyzerowany)
+    if nguard > 0 {
+        let mut exp = vec![0u8; nguard.div_ceil(64) * 0x4000];
+        let mut bit = vec![0u8; 0x4000];
+        for (&p, &k) in &prog.guard_slots {
+            let k = k as usize;
+            for lo in 0..256usize {
+                let a = (p as usize) << 8 | lo;
+                exp[k * 256 + lo] = t.image[a];
+                if code_byte[a] {
+                    bit[k * 32 + lo / 8] |= 1 << (lo % 8);
+                }
+            }
+            let bad = (0..256usize).filter(|&lo| code_byte[(p as usize) << 8 | lo] && t.image[(p as usize) << 8 | lo] != 0).count() as u16;
+            bit[0x1000 + 2 * k..0x1000 + 2 * k + 2].copy_from_slice(&bad.to_be_bytes());
+        }
+        for (k, c) in exp.chunks(0x4000).enumerate() {
+            pages_out.push((pages.gexp + k as u8, c.to_vec()));
+        }
+        pages_out.push((pages.gbit, bit));
     }
     for (k, p) in rev_pages.into_iter().enumerate() {
         pages_out.push((pages.rev + k as u8, p));
+    }
+    // Atari: plik programu (port karty) za wszystkimi tablicami
+    for (k, c) in t.program.chunks(0x4000).enumerate() {
+        let mut p = c.to_vec();
+        p.resize(0x4000, 0);
+        pages_out.push((pages.xpg + k as u8, p));
     }
     if let Some(rom) = rom.filter(|r| !r.chr.is_empty()) {
         let mut c = rom.chr.clone();
@@ -585,7 +688,11 @@ pub fn translate_target(t: &Target, rom: Option<&Rom>, opts: &Options) -> Result
         pages_out.push((pages.chr, c));
     }
     let start = if atari { Start::Atari { bank0: b0, tramp: main.symbol("TRAMP").ok_or("brak TRAMP")? } } else { Start::Nes };
-    let disk = build_disk(&pages_out, pages.total, start)?;
+    let need = pages.total;
+    if atari && need > 64 {
+        return Err(format!("program nie mieści się w pamięci Maszyny ({need} stron po 16 KB)"));
+    }
+    let disk = build_disk(&pages_out, need, start)?;
 
     let stats = Stats {
         gen: gstats,
@@ -618,6 +725,8 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
     let io = if atari { IO_ATARI } else { IO_NES };
     let mut s = RUNTIME
         .replace("{IO}", io)
+        .replace("{LOOKUP}", if atari { "" } else { LOOKUP_NES })
+        .replace("{MWGUARD}", if atari { "        LDX #CODEPG\n        LDB R_EA\n        ABX\n        LDB ,X\n        LBNE MWR_G\n" } else { "" })
         .replace("{RB}", &format!("${:04X}", t.rb))
         .replace("{STACK}", &format!("${stack:04X}"))
         .replace("{DTABPG}", &pages.dtab.to_string())
@@ -639,7 +748,21 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
         }
     }
     if atari {
-        s.push_str(&atari_setup());
+        let n = t.program.len().div_ceil(0x4000);
+        let last = if n == 0 { 1 } else { t.program.len() - (n - 1) * 0x4000 };
+        s.push_str(&atari_setup(pages.xpg, n, last));
+        // kod w RAM: strona -> numer znacznika + 1 (0 = bez kodu), znaczniki na starcie
+        let _ = writeln!(s, "GEXPPG  EQU {}\nGBITPG  EQU {}\nGFLAGS  EQU ${:04X}", pages.gexp, pages.gbit, t.rb + 0x80);
+        s.push_str("CODEPG\n");
+        for row in 0..16u16 {
+            let v: Vec<String> = (0..16u16).map(|c| format!("${:02X}", prog.guard_slots.get(&((row * 16 + c) as u8)).map_or(0, |&k| k + 1))).collect();
+            let _ = writeln!(s, "        FCB {}", v.join(","));
+        }
+        s.push_str("GINIT\n");
+        let init: Vec<String> = (0..MAX_GUARD).map(|k| format!("${:02X}", prog.guard_init.get(k).copied().unwrap_or(0))).collect();
+        for c in init.chunks(16) {
+            let _ = writeln!(s, "        FCB {}", c.join(","));
+        }
     } else {
         s.push_str(&card_setup(t, rom.expect("dane gry NES"), pages));
     }
@@ -664,6 +787,7 @@ fn runtime_source(t: &Target, rom: Option<&Rom>, prog: &Program, pages: Pages, r
 
 const IO_NES: &str = include_str!("io_nes.asm");
 const IO_ATARI: &str = include_str!("io_atari.asm");
+const LOOKUP_NES: &str = include_str!("lookup_nes.asm");
 
 /// Ustawienie karty NES (wywoływane z trampoliny przed startem gry).
 fn card_setup(t: &Target, rom: &Rom, pages: Pages) -> String {
@@ -681,13 +805,20 @@ fn card_setup(t: &Target, rom: &Rom, pages: Pages) -> String {
 /// Atari: rejestry układów w przestrzeni Maszyny, ustawienie karty Atari i trampolina
 /// (w bibliotece, czyli w każdym banku pod tym samym adresem). Program ładujący włącza
 /// bank 0 w oknie 3 i skacze do TRAMP, która przełącza okna 0-2 na pamięć Atari.
-fn atari_setup() -> String {
-    use target::{ATARI_ANTIC, ATARI_GTIA, ATARI_PIA, ATARI_POKEY};
+fn atari_setup(xpg0: u8, xpgn: usize, xlast: usize) -> String {
+    use target::{ATARI_ANTIC, ATARI_GTIA, ATARI_PIA, ATARI_POKEY, ATARI_XPORT};
     format!(
-        "AGTIA   EQU ${ATARI_GTIA:04X}\nAPOKEY  EQU ${ATARI_POKEY:04X}\nAANTIC  EQU ${ATARI_ANTIC:04X}\nAPIA    EQU ${ATARI_PIA:04X}\nOSPG    EQU {P_OS}\n\
-         CARDSET LDA #{P_LOW}\n        STA $FF90\n        LDA #{P_W1}\n        STA $FF91\n        LDA #{P_W2}\n        STA $FF92\n\
+        "AGTIA   EQU ${ATARI_GTIA:04X}\nAPOKEY  EQU ${ATARI_POKEY:04X}\nAANTIC  EQU ${ATARI_ANTIC:04X}\nAPIA    EQU ${ATARI_PIA:04X}\nAXPORT  EQU ${ATARI_XPORT:04X}\nOSPG    EQU {P_OS}\n\
+         XPG0    EQU {xpg0}\nXPGN    EQU {xpgn}\nXLAST   EQU {xlast}\n\
+         CARDSET LDA #$A5\n        STA $FF8D\n        LDB #XPG0\n\
+         XLD1    CMPB #XPG0+XPGN\n        BEQ XLD9\n        STB $FF0A\n        LDX #$8000\n        LDY #$4000\n\
+         \x20       CMPB #XPG0+XPGN-1\n        BNE XLD2\n        LDY #XLAST\n\
+         XLD2    LDA ,X+\n        STA $FF8F\n        LEAY -1,Y\n        BNE XLD2\n        INCB\n        BRA XLD1\n\
+         XLD9    LDA #{P_W2}\n        STA $FF0A\n\
+         \x20       LDA #{P_LOW}\n        STA $FF90\n        LDA #{P_W1}\n        STA $FF91\n        LDA #{P_W2}\n        STA $FF92\n\
          \x20       LDA #{P_OS}\n        STA $FF93\n        LDA #1\n        STA $FF88\n\
-         \x20       LDD #PRECISE\n        STA $FF8A\n        STB $FF8B\n        LDA #$A5\n        STA $FF8E\n        RTS\n\
+         \x20       LDD #PRECISE\n        STA $FF8A\n        STB $FF8B\n        LDA #$A5\n        STA $FF8E\n\
+         \x20       LDX #GINIT\n        LDY #GFLAGS\nGI1     LDA ,X+\n        STA ,Y+\n        CMPX #GINIT+{MAX_GUARD}\n        BNE GI1\n        RTS\n\
          TRAMP   LDA #{P_LOW}\n        STA $FF08\n        LDA #{P_W1}\n        STA $FF09\n        LDA #{P_W2}\n        STA $FF0A\n\
          \x20       LDA #4\n        STA $FF00\n        LDS #STACK\n        JSR CARDSET\n        JMP RT_START\n"
     )

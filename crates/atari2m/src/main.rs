@@ -6,7 +6,7 @@ mod side;
 use maszyna_atari::asm6502::assemble;
 use maszyna_atari::cart::Cart;
 use maszyna_atari::compare::{controls, Input};
-use maszyna_atari::refatari::RefAtari;
+use maszyna_atari::Software;
 use maszyna_core::devices::atari::{HEIGHT, WIDTH};
 use maszyna_host::audio::{Player, SAMPLE_RATE};
 use maszyna_host::video::save_png;
@@ -100,6 +100,15 @@ fn asm(args: &[String]) -> Result<(), String> {
     let path = free.first().ok_or("brak pliku .asm")?;
     let src = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let img = assemble(&src).map_err(|e| format!("{path}: {e}"))?;
+    let xex_out = get(&named, "-o").is_some_and(|o| o.to_ascii_lowercase().ends_with(".xex"));
+    if xex_out || img.used[..0x8000].iter().any(|&u| u) {
+        let x = img.xex();
+        maszyna_atari::xex::parse(&x).map_err(|e| format!("{path}: {e}"))?;
+        let out = get(&named, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("xex"));
+        std::fs::write(&out, &x).map_err(|e| format!("{}: {e}", out.display()))?;
+        println!("{}: plik .xex, {} segmentów, {} B", out.display(), img.segments.len(), x.len());
+        return Ok(());
+    }
     let from = if img.used[0x8000..0xA000].iter().any(|&u| u) { 0x8000 } else { 0xA000 };
     if img.used[..0x8000].iter().any(|&u| u) || img.used[0xC000..].iter().any(|&u| u) {
         return Err("kod poza obszarem kartridża ($8000-$BFFF)".into());
@@ -114,11 +123,11 @@ fn asm(args: &[String]) -> Result<(), String> {
 fn play(args: &[String]) -> Result<(), String> {
     let (free, named) = opts(args, &["--mute"], &["--scale", "--frames", "--png", "--input", "--mute", "--os"])?;
     // bez pliku: sam system operacyjny
-    let (cart, os) = software(&free, &named)?;
+    let sw = software(&free, &named)?;
     let input = get(&named, "--input").map(Input::parse).transpose()?.unwrap_or_default();
     if let Some(n) = get(&named, "--frames") {
         let n = num(n)?;
-        let mut a = RefAtari::with_os(cart, os, 0);
+        let mut a = sw.boot(0);
         let t = Instant::now();
         for f in 0..n {
             a.set_controls(input.at(f + 1));
@@ -139,7 +148,7 @@ fn play(args: &[String]) -> Result<(), String> {
     let player = if named.iter().any(|(k, _)| k == "--mute") { None } else { Player::start().ok() };
     let rate = if player.is_some() { SAMPLE_RATE } else { 0 };
     let mut player = player;
-    let mut a = RefAtari::with_os(cart, os, rate);
+    let mut a = sw.boot(rate);
     let (w, h) = (WIDTH * scale / 2, HEIGHT * scale);
     let create = || minifb::Window::new("Atari 800 (wzorzec)", w, h, minifb::WindowOptions::default());
     let mut win = match create() {
@@ -194,35 +203,38 @@ fn play(args: &[String]) -> Result<(), String> {
 }
 
 /// Kartridż (plik albo `basic` – wbudowany Altirra BASIC) i system (`--os`, domyślnie AltirraOS).
-fn software(free: &[String], named: &[(String, String)]) -> Result<(Option<Cart>, &'static [u8]), String> {
-    let cart = match free.first().map(String::as_str) {
-        Some("basic") => Some(maszyna_atari::os::altirra_basic()),
-        Some(path) => Some(Cart::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)?),
-        None => None,
-    };
+fn software(free: &[String], named: &[(String, String)]) -> Result<Software, String> {
     let os = maszyna_atari::os::by_name(get(named, "--os").unwrap_or("altirra"))?;
-    Ok((cart, os))
+    match free.first().map(String::as_str) {
+        Some("basic") => Ok(Software::cart(Some(maszyna_atari::os::altirra_basic()), os)),
+        Some(path) => {
+            let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            if path.to_ascii_lowercase().ends_with(".xex") || (data.len() >= 2 && data[..2] == [0xFF, 0xFF]) {
+                Software::xex(&data, os).map_err(|e| format!("{path}: {e}"))
+            } else {
+                Ok(Software::cart(Some(Cart::parse(&data)?), os))
+            }
+        }
+        None => Ok(Software::cart(None, os)),
+    }
 }
 
 /// Tłumaczenie i porównanie z wzorcem.
 fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
     use maszyna_atari::compare::{compare, run_machine, run_reference};
     let (free, named) = opts(args, &["--mute"], &["-o", "--name", "--lib", "--listing", "--trace", "--frames", "--input", "--scale", "--png", "--mute", "--os"])?;
-    let (cart, os) = software(&free, &named)?;
+    let sw = software(&free, &named)?;
     let input = get(&named, "--input").map(Input::parse).transpose()?.unwrap_or_default();
     let topts = match get(&named, "--trace") {
         Some(n) => {
-            let h = maszyna_atari::refatari::trace_hints(cart.clone(), os, num(n)? as usize, &input);
+            let h = maszyna_atari::refatari::trace_hints(&sw, num(n)? as usize, &input);
             println!("ślad wzorcowy: {} rozkazów, {} celów skoków dynamicznych", h.executed.len(), h.entries.len());
             h
         }
         None => Default::default(),
     };
-    let mut topts = topts;
-    topts.entries.extend(maszyna_atari::os::entries(os));
-    let (data, base) = cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
     let t = Instant::now();
-    let out = maszyna_nes::translate::translate_atari(data, base, os, &topts)?;
+    let out = sw.translate(&topts)?;
     let st = &out.stats;
     println!(
         "przetłumaczono w {:.0?}: {} bloków, {} rozkazów 6502 -> {} B kodu 6809 (+ biblioteka {} B), {} okien czasu, {} pętli czekania, banków kodu: {}, dalekich skoków: {}",
@@ -260,12 +272,12 @@ fn translate(cmd: &str, args: &[String]) -> Result<(), String> {
         let frames = get(&named, "--frames").map(num).transpose()?.unwrap_or(0);
         let png = get(&named, "--png").map(PathBuf::from);
         let mute = named.iter().any(|(k, _)| k == "--mute");
-        let ok = side::side_by_side(cart, os, out.disk, scale, frames, png.as_deref(), &input, mute)?;
+        let ok = side::side_by_side(&sw, out.disk, scale, frames, png.as_deref(), &input, mute)?;
         return if ok { Ok(()) } else { Err("obraz się różni".into()) };
     }
     let frames = get(&named, "--frames").map(num).transpose()?.unwrap_or(600) as usize;
     let t = Instant::now();
-    let r = run_reference(cart, os, frames, &input, SAMPLE_RATE);
+    let r = run_reference(&sw, frames, &input, SAMPLE_RATE);
     println!("wzorzec Atari: {} klatek w {:.1?}", r.frames.len(), t.elapsed());
     let t = Instant::now();
     let m = run_machine(&out.disk, maszyna_host::MONITOR_ROM, frames, &input, SAMPLE_RATE, 1 << 40);

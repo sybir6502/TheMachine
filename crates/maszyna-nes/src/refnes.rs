@@ -185,5 +185,6 @@ pub fn trace_hints(rom: &Rom, frames: usize, input: &crate::compare::Input) -> c
         entries: nes.bus.dynamic.iter().copied().filter(|&a| a >= 0x8000).collect(),
         executed: (0x8000..=0xFFFFu32).filter(|&a| executed[a as usize]).map(|a| a as u16).collect(),
         io_sites: nes.bus.io_pcs.clone(),
+        ram_code: Vec::new(),
     }
 }

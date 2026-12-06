@@ -100,6 +100,11 @@ pub struct Program {
     pub window_points: BTreeSet<u16>,
     /// Cele skoków znane statycznie (skoki warunkowe, JMP, JSR).
     pub static_targets: BTreeSet<u16>,
+    /// Kod w RAM: strona 6502 -> numer znacznika ważności (`R_GFLAGS`+numer w pamięci
+    /// karty; 0 = zawartość strony zgodna z tłumaczeniem).
+    pub guard_slots: BTreeMap<u8, u8>,
+    /// Znaczniki na starcie (według numeru): 1 = strona niezgodna.
+    pub guard_init: Vec<u8>,
 }
 
 /// Segment bloku: (indeks pierwszego rozkazu, cykle, zaległe cykle).
@@ -141,11 +146,14 @@ impl Program {
         let mut tables_done: BTreeSet<u16> = BTreeSet::new();
         loop {
         while let Some(a) = work.pop() {
-            if !tg.is_rom(a) || insns.contains_key(&a) {
+            if !tg.is_code(a) || insns.contains_key(&a) {
                 continue;
             }
             let opcode = rd(a);
             let op = decode(opcode);
+            if (1..op.mode.len()).any(|k| !tg.is_code(a.wrapping_add(k))) {
+                continue;
+            }
             let i = Insn {
                 addr: a,
                 op,
@@ -283,6 +291,8 @@ impl Program {
             io_hints: io_hints.clone(),
             window_points: BTreeSet::new(),
             static_targets: targets,
+            guard_slots: BTreeMap::new(),
+            guard_init: Vec::new(),
         };
         p.find_idle_loops();
         let starts: Vec<u16> = p.leaders.iter().copied().collect();
@@ -379,7 +389,7 @@ impl Program {
 
     fn looks_like_code(tg: &Target, t: u16) -> bool {
         let rd = |a: u16| tg.read(a);
-        if !tg.is_rom(t) {
+        if !tg.is_code(t) {
             return false;
         }
         // wypełnienie ROM ($EA = NOP, $FF, $00) to nie kod
@@ -470,7 +480,7 @@ impl Program {
             Some(v)
         };
         let looks_like_code = |t: u16| -> bool {
-            if !tg.is_rom(t) {
+            if !tg.is_code(t) {
                 return false;
             }
             let mut pc = t;
@@ -718,6 +728,28 @@ impl Program {
             Mode::Izx | Mode::Izy => self.io_hints.contains(&i.addr),
             _ => false,
         }
+    }
+
+    /// Znaczniki ważności stron kodu w RAM, które obejmuje rozkaz `i`.
+    pub fn guard_pages(&self, i: &Insn) -> Vec<u8> {
+        let mut v: Vec<u8> = Vec::new();
+        for k in 0..i.len() {
+            let a = i.addr.wrapping_add(k);
+            if self.target.ram_code[a as usize] {
+                if let Some(&s) = self.guard_slots.get(&((a >> 8) as u8)) {
+                    if !v.contains(&s) {
+                        v.push(s);
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    /// Zakres `[b, b+255]` zawiera stronę kodu w RAM (zapis musi iść przez bibliotekę).
+    pub fn touches_guarded(&self, b: u16) -> bool {
+        let (p0, p1) = ((b >> 8) as u32, ((b as u32 + 255) >> 8).min(0xFF));
+        (p0..=p1).any(|p| self.guard_slots.contains_key(&(p as u8)))
     }
 
     /// Atari: zapis do RAM, który może czytać DMA obrazu (ANTIC czyta pamięć

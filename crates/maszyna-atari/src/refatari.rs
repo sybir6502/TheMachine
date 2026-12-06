@@ -107,6 +107,50 @@ impl CpuBus for AtariBus {
     }
 }
 
+/// Uruchamiane oprogramowanie: kartridż (lub brak), system operacyjny i plik
+/// w porcie programu karty (np. `.xex`, może być pusty).
+#[derive(Clone)]
+pub struct Software {
+    pub cart: Option<Cart>,
+    pub os: &'static [u8],
+    pub program: Vec<u8>,
+}
+
+impl Software {
+    pub fn cart(cart: Option<Cart>, os: &'static [u8]) -> Software {
+        Software { cart, os, program: Vec::new() }
+    }
+
+    /// Plik `.xex` pod AltirraOS `os` (system dostaje ładowarkę).
+    pub fn xex(file: &[u8], os: &'static [u8]) -> Result<Software, String> {
+        crate::xex::parse(file)?;
+        if file.len() > maszyna_core::devices::atari::PROGRAM_MAX {
+            return Err(format!("plik .xex za duży ({} B, najwyżej 64 KB)", file.len()));
+        }
+        Ok(Software { cart: None, os: crate::xex::patch_os(os)?, program: file.to_vec() })
+    }
+
+    /// Wzorcowe Atari z tym oprogramowaniem.
+    pub fn boot(&self, rate: u32) -> RefAtari {
+        let mut at = RefAtari::with_os(self.cart.clone(), self.os, rate);
+        assert!(at.bus.card.set_program(&self.program), "plik programu za duży");
+        at
+    }
+
+    /// Tłumaczenie na Maszynę (z punktami wejścia systemu).
+    pub fn translate(&self, opts: &maszyna_nes::translate::Options) -> Result<maszyna_nes::translate::Output, String> {
+        let mut opts = opts.clone();
+        opts.entries.extend(os::entries(self.os));
+        if !self.program.is_empty() {
+            let segs = crate::xex::parse(&self.program)?;
+            opts.entries.extend(crate::xex::entries(&segs));
+            opts.ram_code = segs.into_iter().map(|s| (s.start, s.data)).collect();
+        }
+        let (data, base) = self.cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
+        maszyna_nes::translate::translate_atari(data, base, self.os, &self.program, &opts)
+    }
+}
+
 pub struct RefAtari {
     pub cpu: Cpu,
     pub bus: AtariBus,
@@ -162,8 +206,8 @@ impl RefAtari {
 
 /// Przebieg wzorcowy zbierający wskazówki dla tłumacza: wykonane rozkazy
 /// cele skoków dynamicznych w ROM (kartridż, system) i rozkazy sięgające do układów.
-pub fn trace_hints(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &crate::compare::Input) -> maszyna_nes::translate::Options {
-    let mut at = RefAtari::with_os(cart, os, 0);
+pub fn trace_hints(sw: &Software, frames: usize, input: &crate::compare::Input) -> maszyna_nes::translate::Options {
+    let mut at = sw.boot(0);
     at.bus.executed = Some(Box::new([false; 0x10000]));
     input.apply(&mut at.bus.card);
     for _ in 0..frames {
@@ -172,11 +216,21 @@ pub fn trace_hints(cart: Option<Cart>, os: &'static [u8], frames: usize, input: 
         }
         input.apply(&mut at.bus.card);
     }
-    let rom = |a: u16| a >= 0xD800 || at.bus.cart.as_ref().is_some_and(|c| c.get(a).is_some());
+    // kod z ROM i z RAM wczytanej z pliku programu (tłumacz pilnuje jego zmian)
+    let mut loaded = vec![false; 0x10000];
+    if let Ok(segs) = crate::xex::parse(&sw.program) {
+        for sg in segs {
+            for k in 0..sg.data.len() {
+                loaded[sg.start as usize + k] = true;
+            }
+        }
+    }
+    let rom = |a: u16| a >= 0xD800 || loaded[a as usize] || at.bus.cart.as_ref().is_some_and(|c| c.get(a).is_some());
     let executed = at.bus.executed.as_ref().unwrap();
     maszyna_nes::translate::Options {
         entries: at.bus.dynamic.iter().copied().filter(|&a| rom(a)).collect(),
         executed: (0..=0xFFFFu32).map(|a| a as u16).filter(|&a| executed[a as usize] && rom(a)).collect(),
         io_sites: at.bus.io_pcs.iter().copied().filter(|&a| rom(a)).collect(),
+        ram_code: Vec::new(),
     }
 }

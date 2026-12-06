@@ -44,6 +44,11 @@ pub struct Target {
     pub rb: u16,
     /// Początek biblioteki.
     pub rt_base: u16,
+    /// Atari: plik dla portu programu karty (np. `.xex`), może być pusty.
+    pub program: Vec<u8>,
+    /// Bajty RAM, w których może leżeć tłumaczony kod (np. segmenty `.xex`; obraz
+    /// w `image` – zawartość oczekiwana, pilnowana w czasie działania).
+    pub ram_code: Vec<bool>,
 }
 
 /// Rejestry karty Atari w przestrzeni Maszyny.
@@ -51,6 +56,8 @@ pub const ATARI_GTIA: u16 = 0xFFA0;
 pub const ATARI_POKEY: u16 = 0xFFC0;
 pub const ATARI_ANTIC: u16 = 0xFFD0;
 pub const ATARI_PIA: u16 = 0xFFE0;
+/// Port programu karty (`$D100` dane, `$D101` stan).
+pub const ATARI_XPORT: u16 = 0xFFE4;
 /// Początek systemu operacyjnego Atari (ROM poza oknami Maszyny).
 pub const ATARI_OS: u16 = 0xD800;
 
@@ -60,7 +67,7 @@ impl Target {
         let mut image = vec![0u8; 0x10000];
         image[0x8000..].copy_from_slice(&prg_image);
         let rom = (0..0x10000).map(|a| a >= 0x8000).collect();
-        Target { kind: Kind::Nes, image, rom, prg_size, ram_end: 0x0800, cart: (0x8000, 0x10000), rb: 0x0800, rt_base: 0x0A00 }
+        Target { kind: Kind::Nes, image, rom, prg_size, ram_end: 0x0800, cart: (0x8000, 0x10000), rb: 0x0800, rt_base: 0x0A00, program: Vec::new(), ram_code: vec![false; 0x10000] }
     }
 
     /// Atari 800: kartridż `cart` od `base` i system operacyjny od `$D800`.
@@ -74,7 +81,7 @@ impl Target {
         image[os_at..].copy_from_slice(os);
         rom[os_at..].iter_mut().for_each(|r| *r = true);
         let ram_end = if cart.is_empty() { 0xC000 } else { base };
-        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xFC00, rt_base: 0xC000 }
+        Target { kind: Kind::Atari, image, rom, prg_size: 0, ram_end, cart: (base, end as u32), rb: 0xFC00, rt_base: 0xC000, program: Vec::new(), ram_code: vec![false; 0x10000] }
     }
 
     pub fn is_atari(&self) -> bool {
@@ -90,6 +97,26 @@ impl Target {
     #[inline]
     pub fn is_rom(&self, a: u16) -> bool {
         self.rom[a as usize]
+    }
+
+    /// Czy pod adresem może leżeć tłumaczony kod (ROM albo kod w RAM)?
+    #[inline]
+    pub fn is_code(&self, a: u16) -> bool {
+        self.rom[a as usize] || self.ram_code[a as usize]
+    }
+
+    /// Atari: kod w RAM (`segs` – adres i bajty, w kolejności ładowania; później
+    /// nadpisują wcześniejsze). Strony `$00-$03` (zmienne systemu, stos) i ROM pomijane.
+    pub fn add_ram_code(&mut self, segs: &[(u16, Vec<u8>)]) {
+        for (start, data) in segs {
+            for (k, &b) in data.iter().enumerate() {
+                let a = *start as usize + k;
+                if (0x0400..0xC000).contains(&a) && !self.rom[a] {
+                    self.image[a] = b;
+                    self.ram_code[a] = true;
+                }
+            }
+        }
     }
 
     /// Adres 6809 zmiennej biblioteki (przesunięcie od R_XH).
@@ -111,7 +138,7 @@ impl Target {
     pub fn is_io(&self, a: u16) -> bool {
         match self.kind {
             Kind::Nes => (0x2000..=0x401F).contains(&a),
-            Kind::Atari => matches!(a >> 8, 0xD0 | 0xD2 | 0xD3 | 0xD4),
+            Kind::Atari => matches!(a >> 8, 0xD0..=0xD4),
         }
     }
 
@@ -134,6 +161,7 @@ impl Target {
         match a >> 8 {
             0xD0 => ATARI_GTIA + (r & 0x1F),
             0xD2 => ATARI_POKEY + (r & 0x0F),
+            0xD1 => ATARI_XPORT + (r & 0x01),
             0xD3 => ATARI_PIA + (r & 0x03),
             _ => ATARI_ANTIC + (r & 0x0F),
         }

@@ -2,9 +2,7 @@
 //! na Maszynie 6809 (z prawej), sterowane tym samym joystickiem, klatka po klatce,
 //! z bieżącym porównaniem obrazu.
 
-use maszyna_atari::cart::Cart;
 use maszyna_atari::compare::{controls, Input};
-use maszyna_atari::refatari::RefAtari;
 use maszyna_core::devices::video::FONT;
 use maszyna_core::{Machine, RamDisk, Terminal};
 use maszyna_host::audio::{Player, SAMPLE_RATE};
@@ -44,12 +42,12 @@ fn text(buf: &mut [u32], x: usize, y: usize, s: &str, color: u32) {
 /// Uruchamia okno porównania. `disk` = obraz z `atari2m translate`; `max_frames`
 /// kończy pracę po tylu klatkach (0 = do zamknięcia okna), `png` zapisuje ostatni widok.
 #[allow(clippy::too_many_arguments)]
-pub fn side_by_side(cart: Option<Cart>, os: &'static [u8], disk: Vec<u8>, scale: usize, max_frames: u64, png: Option<&std::path::Path>, input: &Input, mute: bool) -> Result<bool, String> {
+pub fn side_by_side(sw: &maszyna_atari::Software, disk: Vec<u8>, scale: usize, max_frames: u64, png: Option<&std::path::Path>, input: &Input, mute: bool) -> Result<bool, String> {
     let scale = scale.clamp(1, 4);
     let player = if mute { None } else { Player::start().ok() };
     let rate = if player.is_some() { SAMPLE_RATE } else { 0 };
     let mut player = player;
-    let mut at = RefAtari::with_os(cart, os, rate);
+    let mut at = sw.boot(rate);
     let mut ram = vec![0u8; 1024 * 1024];
     let mut data = disk;
     let mut m = Machine::new(&mut ram, maszyna_host::MONITOR_ROM, AutoBoot(b"B\r".iter().copied().collect()), RamDisk { data: &mut data }, 2_000_000);

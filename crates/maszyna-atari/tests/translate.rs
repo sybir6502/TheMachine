@@ -5,7 +5,8 @@
 use maszyna_atari::asm6502::assemble;
 use maszyna_atari::cart::Cart;
 use maszyna_atari::compare::{compare, run_machine, run_reference, Input};
-use maszyna_nes::translate::{translate_atari, Options};
+use maszyna_atari::Software;
+use maszyna_nes::translate::Options;
 use std::path::PathBuf;
 
 fn monitor() -> Vec<u8> {
@@ -21,16 +22,14 @@ fn cart8(src: &str) -> Cart {
 
 /// Tłumaczy, uruchamia oba przebiegi i sprawdza zgodność.
 fn check(cart: Option<Cart>, frames: usize, input: &str) {
-    check_os(cart, maszyna_atari::os::rom(), frames, input, Options::default());
+    check_sw(&Software::cart(cart, maszyna_atari::os::rom()), frames, input, Options::default());
 }
 
 /// Jak [`check`], z podanym systemem operacyjnym i wskazówkami dla tłumacza.
-fn check_os(cart: Option<Cart>, os: &'static [u8], frames: usize, input: &str, mut opts: Options) {
+fn check_sw(sw: &Software, frames: usize, input: &str, opts: Options) {
     let input = Input::parse(input).unwrap();
-    opts.entries.extend(maszyna_atari::os::entries(os));
-    let (data, base) = cart.as_ref().map_or((&[][..], 0xA000), |c| (&c.data[..], c.base));
-    let out = translate_atari(data, base, os, &opts).unwrap();
-    let r = run_reference(cart, os, frames, &input, 44100);
+    let out = sw.translate(&opts).unwrap();
+    let r = run_reference(sw, frames, &input, 44100);
     let m = run_machine(&out.disk, &monitor(), frames, &input, 44100, 1 << 40);
     assert!(m.error.is_none(), "{:?}", m.error);
     let rep = compare(&r, &m);
@@ -98,7 +97,7 @@ init:   rts
 /// AltirraOS bez kartridża (ekran edytora, „READY” z DOS-a nie ma).
 #[test]
 fn altirra_os() {
-    check_os(None, maszyna_atari::os::altirra(), 90, "", Options::default());
+    check_sw(&Software::cart(None, maszyna_atari::os::altirra()), 90, "", Options::default());
 }
 
 /// Altirra BASIC pod AltirraOS: program wpisany z klawiatury i uruchomiony.
@@ -109,9 +108,81 @@ fn altirra_basic() {
     let os = maszyna_atari::os::altirra();
     let input = r#"100:"10 FOR I=1 TO 3:PRINT I*I:NEXT I\nRUN\n""#;
     let frames = 420;
-    let cart = maszyna_atari::os::altirra_basic();
-    let opts = maszyna_atari::refatari::trace_hints(Some(cart.clone()), os, frames, &Input::parse(input).unwrap());
-    check_os(Some(cart), os, frames, input, opts);
+    let sw = Software::cart(Some(maszyna_atari::os::altirra_basic()), os);
+    let opts = maszyna_atari::refatari::trace_hints(&sw, frames, &Input::parse(input).unwrap());
+    check_sw(&sw, frames, input, opts);
+}
+
+/// Plik `.xex` ładowany z portu programu karty przez ładowarkę w AltirraOS:
+/// segmenty, INITAD, RUNAD, CIO, kod samomodyfikujący się, joystick i dźwięk.
+#[test]
+fn xex_program() {
+    let img = assemble(include_str!("../../../sw/atari/xexdemo.asm")).unwrap();
+    let sw = Software::xex(&img.xex(), maszyna_atari::os::altirra()).unwrap();
+    check_sw(&sw, 200, "100:14,150:08,170:00", Options::default());
+}
+
+/// Kod w RAM, który się zmienia: segment INIT pod `$2000` nadpisany potem przez
+/// program główny (ta sama strona, inny kod), zmiana kodu zapisem przez wskaźnik
+/// (strona traci zgodność z tłumaczeniem i wraca do niej) oraz procedura kopiowana
+/// w czasie działania pod `$5000`.
+#[test]
+fn xex_changing_code() {
+    let src = "
+RUNAD   = $02E0
+INITAD  = $02E2
+RTCLOK  = $12
+COLOR4  = $02C8
+PTR     = $90
+        .org $2000
+first:  lda #$11                ; INIT: inny kod pod adresem programu głównego
+        sta $0600
+        ldx #0
+@l:     txa
+        sta $0700,x
+        inx
+        bne @l
+        rts
+        .org INITAD
+        .word first
+        .org $2000
+main:   ldx #rtnend-rtn         ; kopia procedury pod $5000
+@c:     lda rtn-1,x
+        sta $5000-1,x
+        dex
+        bne @c
+        lda #<[patch+1]
+        sta PTR
+        lda #>[patch+1]
+        sta PTR+1
+loop:   lda RTCLOK+2
+@w:     cmp RTCLOK+2
+        beq @w
+        ; co 16 klatek zmiana stałej w rozkazie przez wskaźnik
+        lda RTCLOK+2
+        and #$0F
+        bne @n
+        ldy #0
+        lda (PTR),y
+        eor #$07
+        sta (PTR),y
+@n:
+patch:  lda #$30
+        sta COLOR4
+        jsr $5000
+        inc $0601
+        jmp loop
+rtn:    lda RTCLOK+2
+        lsr a
+        sta $0602
+        rts
+rtnend:
+        .org RUNAD
+        .word main
+";
+    let img = assemble(src).unwrap();
+    let sw = Software::xex(&img.xex(), maszyna_atari::os::altirra()).unwrap();
+    check_sw(&sw, 150, "", Options::default());
 }
 
 /// ADC/SBC w trybie dziesiętnym: znany stan D (po SED/CLD w tym samym bloku)
