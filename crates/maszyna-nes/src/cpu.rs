@@ -55,6 +55,8 @@ pub struct Cpu {
     total: u32,
     pub halted: Option<(u16, u8)>,
     pub instructions: u64,
+    /// Tryb dziesiętny (znacznik D) działa jak w NMOS 6502 (Atari); w 2A03 (NES) go nie ma.
+    pub decimal: bool,
 }
 
 impl Default for Cpu {
@@ -65,7 +67,7 @@ impl Default for Cpu {
 
 impl Cpu {
     pub fn new() -> Self {
-        Cpu { r: Regs { a: 0, x: 0, y: 0, s: 0xFD, p: U | I, pc: 0 }, done: 0, total: 0, halted: None, instructions: 0 }
+        Cpu { r: Regs { a: 0, x: 0, y: 0, s: 0xFD, p: U | I, pc: 0 }, done: 0, total: 0, halted: None, instructions: 0, decimal: false }
     }
 
     /// Reset: PC z wektora $FFFC (sekwencja trwa 7 cykli).
@@ -147,6 +149,41 @@ impl Cpu {
         self.flag(V, (!(self.r.a ^ m) & (self.r.a ^ r) & 0x80) != 0);
         self.r.a = r;
         self.set_nz(r);
+    }
+
+    /// ADC w trybie dziesiętnym (NMOS 6502: N i V z wyniku pośredniego, Z z binarnego).
+    fn adc_dec(&mut self, m: u8) {
+        let a = self.r.a;
+        let c = (self.r.p & C) as u16;
+        let mut al = (a & 0x0F) as u16 + (m & 0x0F) as u16 + c;
+        if al > 9 {
+            al = ((al + 6) & 0x0F) + 0x10;
+        }
+        let mut s = (a & 0xF0) as u16 + (m & 0xF0) as u16 + al;
+        self.flag(Z, (a as u16 + m as u16 + c) as u8 == 0);
+        self.flag(N, s & 0x80 != 0);
+        self.flag(V, (!(a ^ m) & (a ^ s as u8) & 0x80) != 0);
+        if s >= 0xA0 {
+            s += 0x60;
+        }
+        self.flag(C, s >= 0x100);
+        self.r.a = s as u8;
+    }
+
+    /// SBC w trybie dziesiętnym (NMOS 6502: znaczniki jak w trybie binarnym).
+    fn sbc_dec(&mut self, m: u8) {
+        let a = self.r.a;
+        let borrow = 1 - (self.r.p & C) as i16;
+        let mut al = (a & 0x0F) as i16 - (m & 0x0F) as i16 - borrow;
+        if al < 0 {
+            al = ((al - 6) & 0x0F) - 0x10;
+        }
+        let mut r = (a & 0xF0) as i16 - (m & 0xF0) as i16 + al;
+        if r < 0 {
+            r -= 0x60;
+        }
+        self.adc(!m); // znaczniki
+        self.r.a = r as u8;
     }
 
     fn cmp(&mut self, reg: u8, m: u8) {
@@ -287,11 +324,19 @@ impl Cpu {
             }
             Adc => {
                 let m = operand!();
-                self.adc(m);
+                if self.decimal && self.r.p & D != 0 {
+                    self.adc_dec(m)
+                } else {
+                    self.adc(m)
+                }
             }
             Sbc => {
                 let m = operand!();
-                self.adc(!m);
+                if self.decimal && self.r.p & D != 0 {
+                    self.sbc_dec(m)
+                } else {
+                    self.adc(!m)
+                }
             }
             And => {
                 let m = operand!();

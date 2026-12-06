@@ -1,5 +1,7 @@
 //! Urządzenia zewnętrzne Maszyny i interfejsy, które implementuje platforma.
 
+#[cfg(feature = "atari")]
+pub mod atari;
 pub mod aux;
 pub mod disk;
 pub mod flashlib;

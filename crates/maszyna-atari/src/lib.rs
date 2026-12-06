@@ -1,0 +1,7 @@
+//! Atari 800 dla Maszyny: wzorcowy emulator, system operacyjny, kartridże,
+//! asembler 6502.
+
+pub mod asm6502;
+pub mod cart;
+pub mod os;
+pub mod refatari;

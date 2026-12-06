@@ -33,6 +33,10 @@ written in Rust. The core is `no_std` (no allocation), so the same code runs on 
   picture chip, 2A03-style sound, pads) provides the hardware; `nes2m compare` and
   `nes2m side` prove frame by frame that the result is identical to an NES
   ([docs/en/NES.md](docs/en/NES.md))
+* **Atari 800 cartridges** (in progress, stage 1 of 4): an Atari card (ANTIC, GTIA,
+  POKEY and PIA-style chips), a reference emulator with the Machine's own Atari operating
+  system and a test cartridge; `atari2m play` runs cartridges
+  ([docs/en/ATARI.md](docs/en/ATARI.md))
 * **6809 assembler** (`maszyna asm`), used to build the ROM and the programs
 * **MASZYNA BASIC**: a BASIC interpreter with string variables, arrays (`DIM`),
   graphics (`SCREEN`, `PLOT`, `LINE`…), sound (`SOUND`, `ENVELOPE`), program saving
@@ -169,6 +173,21 @@ NES (every frame, the full 6502 state at every NMI, every register access):
 
 Details, results and limitations: [docs/en/NES.md](docs/en/NES.md).
 
+### Atari 800 cartridges
+
+Work in progress: the same path as for the NES, for Atari 800 cartridges. Stage 1 provides
+the Atari card, a reference emulator with the Machine's own Atari operating system (the
+Atari ROM is not needed), a 6502 assembler and a test cartridge:
+
+```bash
+./target/release/atari2m asm sw/atari/demo.asm -o demo.rom
+./target/release/atari2m play demo.rom
+```
+
+![The test cartridge](docs/img/atari_demo.png)
+
+Plan, the card, the system and limitations: [docs/en/ATARI.md](docs/en/ATARI.md).
+
 ### Network and chat
 
 Machines on one home network (or several on one computer) talk to each other like BBC
@@ -274,6 +293,8 @@ The disassembler (`U address [count]`) shows instructions from the given address
 | `nes2m translate GAME.nes [-o FILE.img \| --name NAME] [--listing FILE.asm] [--trace N]` | translate an NES game (mapper 0) to a 6809 boot disk |
 | `nes2m compare GAME.nes [--frames N] [--input SCRIPT\|@FILE] [--png DIR]` | run the reference NES and the translated game, compare frames, NMI states, register accesses |
 | `nes2m side GAME.nes [--scale N] [--frames N] [--png FILE]` | window: NES and the Machine side by side, same pad |
+| `atari2m play [GAME.rom\|GAME.car] [--scale N] [--frames N] [--png FILE] [--input SCRIPT\|@FILE] [--mute]` | run an Atari 800 cartridge in the reference emulator (window, or headless with `--frames`) |
+| `atari2m asm FILE.asm [-o FILE.rom]` | assemble a 6502 program into an 8 or 16 KB cartridge |
 | `maszyna disk list` | list disks in the library (`./dyski` or `$MASZYNA_DYSKI`) |
 | `maszyna disk create NAME [--size KB] [--label T] [--boot prog.asm]` | create a disk in the library |
 | `maszyna disk delete NAME` / `maszyna disk label NAME TEXT` | delete a disk / change its label |
@@ -310,9 +331,11 @@ crates/maszyna-host   the `maszyna` program for Linux: terminal, file-backed dis
 crates/maszyna-pascal Pascal compiler (Pascal → 6809 assembly → PS/M .COM)
 crates/maszyna-nes    NES: 6502 → 6809 translator, reference NES emulator, comparisons
 crates/nes2m          the `nes2m` program: NES game → Machine boot disk, comparisons with the NES
+crates/maszyna-atari  Atari 800: reference emulator, the Machine's Atari OS, 6502 assembler, cartridges
+crates/atari2m        the `atari2m` program: running and assembling Atari cartridges
 tools/                NES game download script, cross-check against TetaNES
 rom/monitor.asm       ROM source (assembled automatically by `cargo build`)
-sw/                   sample programs (sw/psm: the PS/M system and .COM programs, sw/baza: the database, sw/pascal: Pascal)
+sw/                   sample programs (sw/psm: the PS/M system and .COM programs, sw/baza: the database, sw/pascal: Pascal, sw/atari: Atari test cartridge)
 docs/en/MEMORY_MAP.md memory map: RAM pages, MMU windows, ROM, I/O registers, programs, disk
 docs/en/ARCHITECTURE.md  how the devices work, ROM API, porting to a microcontroller
 docs/en/NETWORK.md    network of Machines (Econet-style): design and progress
@@ -322,6 +345,7 @@ docs/en/BAZA.md       BAZA, the dBASE-style database for PS/M (.DBF files)
 docs/en/PASCAL.md     the Pascal compiler: language, built-ins, files, how it works
 docs/en/LOG.md        LOG, the amateur radio logbook in Pascal
 docs/en/NES.md        NES games: the translator, the NES card, verification
+docs/en/ATARI.md      Atari 800 cartridges: plan, the Atari card, the system, atari2m
 ```
 
 (The Polish originals of these documents are in `docs/`.)
@@ -360,6 +384,11 @@ NES tests (`maszyna-nes`, `maszyna-core`): the NES card (vblank and NMI timing, 
 windows, idle loops, pads, OAM DMA), random 6502 programs translated to 6809 and compared
 with the reference emulator (`MASZYNA_NES_RANDOM=N` for more), real games from `gry-nes/`
 (if downloaded) and nestest (`MASZYNA_NES_TESTS=dir`).
+
+Atari tests (`maszyna-atari`, `maszyna-core` with the `atari` feature): frame and VBI timing,
+display lists, POKEY, the 6502 assembler and decimal mode, `.car` files, the Machine's Atari
+system without a cartridge, and the test cartridge (movement, BCD score, DLI bars, sound,
+collisions).
 
 Checking that the core builds for a microcontroller (Cortex-M0+, as in the RP2040):
 

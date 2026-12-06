@@ -1,0 +1,10 @@
+[package]
+name = "maszyna-atari"
+description = "Atari 800: wzorcowy emulator (6502 + karta Atari Maszyny), wlasny system operacyjny, asembler 6502, kartridze"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+maszyna-core = { path = "../maszyna-core", features = ["atari"] }
+maszyna-nes = { path = "../maszyna-nes" }
