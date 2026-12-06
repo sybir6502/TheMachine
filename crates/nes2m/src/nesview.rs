@@ -2,7 +2,7 @@
 //! Maszynie 6809 (z prawej), sterowane tym samym padem, klatka po klatce,
 //! z bieżącym porównaniem obrazu.
 
-use crate::video::{make_window, pad_bit, render_nes};
+use maszyna_host::video::{make_window, pad_bit, render_nes};
 use maszyna_core::devices::video::FONT;
 use maszyna_core::{Machine, RamDisk, Terminal};
 use maszyna_nes::ines::Rom;
@@ -40,7 +40,7 @@ fn text(buf: &mut [u32], x: usize, y: usize, s: &str, color: u32) {
     }
 }
 
-/// Uruchamia okno porównania. `disk` = obraz z `maszyna nes translate`.
+/// Uruchamia okno porównania. `disk` = obraz z `nes2m translate`.
 ///
 /// `max_frames` kończy pracę po tylu klatkach (0 = do zamknięcia okna); `png` zapisuje
 /// ostatni widok do pliku; `input` to opcjonalny skrypt przycisków (zamiast klawiatury).
@@ -153,7 +153,7 @@ pub fn side_by_side(
         }
     }
     if let Some(path) = png {
-        crate::video::save_png(path, &frame, W, H).map_err(|e| format!("{}: {e}", path.display()))?;
+        maszyna_host::video::save_png(path, &frame, W, H).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     println!("klatek: {total}, identycznych: {equal}");
     Ok(if equal == total { 0 } else { 3 })

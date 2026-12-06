@@ -2,15 +2,19 @@
 
 *Wersja angielska: [en/NES.md](en/NES.md).*
 
-`maszyna nes translate` bierze **kod binarny** gry NES (plik iNES `.nes`, mapper 0 /
+`nes2m translate` bierze **kod binarny** gry NES (plik iNES `.nes`, mapper 0 /
 NROM) i tworzy **kod binarny** dla Maszyny: dysk startowy z kodem 6502 gry
 przetłumaczonym na kod 6809. Źródła gry nie są do tego potrzebne. Przetłumaczona gra
-działa na procesorze 6809 Maszyny, a `maszyna nes compare` / `maszyna nes side`
+działa na procesorze 6809 Maszyny, a `nes2m compare` / `nes2m side`
 sprawdzają klatka po klatce, że zachowuje się dokładnie tak jak oryginał na NES-ie.
+
+`nes2m` to osobne narzędzie (`crates/nes2m`). Grę uruchamia zwykły emulator Maszyny
+(`maszyna run --video`), bo karta NES jest częścią sprzętu Maszyny. `nes2m` bez argumentów
+wypisuje pomoc, a `nes2m GRA.nes` to skrót od `nes2m translate GRA.nes`.
 
 ![NES i Maszyna obok siebie](img/nes_side.png)
 
-*`maszyna nes side`: z lewej wzorcowy NES (interpreter 6502), z prawej ta sama gra
+*`nes2m side`: z lewej wzorcowy NES (interpreter 6502), z prawej ta sama gra
 przetłumaczona na 6809 i uruchomiona na Maszynie. Ten sam pad, każda klatka porównana.*
 
 ## Gry
@@ -35,7 +39,7 @@ w skrypcie).
 ```bash
 ./tools/pobierz-gry-nes.sh
 cargo build --release
-./target/release/maszyna nes translate gry-nes/thwaite.nes --name thwaite
+./target/release/nes2m translate gry-nes/thwaite.nes --name thwaite
 ./target/release/maszyna run --disk thwaite --video --sound
 ```
 
@@ -49,8 +53,8 @@ po prostu zwalnia (wynik jest ten sam, klatka w klatkę).
 Porównanie z NES-em:
 
 ```bash
-./target/release/maszyna nes compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00,400:08,410:00
-./target/release/maszyna nes side gry-nes/thwaite.nes
+./target/release/nes2m compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00,400:08,410:00
+./target/release/nes2m side gry-nes/thwaite.nes
 ```
 
 `compare` uruchamia oba komputery z tym samym ciągiem przycisków i sprawdza:
@@ -218,8 +222,8 @@ pamięci), kopiuje trampolinę pod `$3F00`, przełącza MMU, wyłącza ROM, wł�
 
 | polecenie | co robi |
 |---|---|
-| `maszyna nes compare` | uruchamia oba i porównuje klatki, stan przy NMI i dostępy do rejestrów |
-| `maszyna nes side` | okno z oboma obrazami i porównaniem na żywo (`--frames`, `--png`) |
+| `nes2m compare` | uruchamia oba i porównuje klatki, stan przy NMI i dostępy do rejestrów |
+| `nes2m side` | okno z oboma obrazami i porównaniem na żywo (`--frames`, `--png`) |
 | `cargo run -p maszyna-nes --example lockstep -- gra.nes N` | przy każdym wejściu do przetłumaczonego bloku porównuje cały stan 6502 (rejestry, znaczniki, RAM, cykl) ze wzorcem – wskazuje pierwszy błędny blok |
 | `cargo run -p maszyna-nes --example profile -- gra.nes N` | na co idą cykle 6809 (procedury biblioteki, bloki) |
 | `tools/nes-crosscheck` | emulator wzorcowy kontra TetaNES |

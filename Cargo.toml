@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/maszyna-core", "crates/maszyna-asm", "crates/maszyna-pascal", "crates/maszyna-host", "crates/maszyna-nes"]
+members = ["crates/maszyna-core", "crates/maszyna-asm", "crates/maszyna-pascal", "crates/maszyna-host", "crates/maszyna-nes", "crates/nes2m"]
 # firmware dla Raspberry Pi Pico ma własny workspace (inny procesor docelowy)
 exclude = ["pico"]
 

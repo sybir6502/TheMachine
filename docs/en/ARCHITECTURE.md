@@ -183,7 +183,7 @@ An optional expansion card (`devices::nes`, cargo feature `nes`) with a picture 
 compatible with the 2C02 PPU, a sound chip compatible with the 2A03 APU, two NES pad ports
 and a virtual NES clock. Bit 1 of `SYSCTL` enables it; it then occupies `$FE00-$FEFF`
 (timing port) and `$FF80-$FFBF` (registers). It serves NES games translated to 6809 code by
-`maszyna nes translate` – description, registers and comparison results in [NES.md](NES.md).
+`nes2m translate` – description, registers and comparison results in [NES.md](NES.md).
 On the PC the `--video` window then shows the 256×240 NES picture, the keyboard acts as the
 pad and the APU sound goes to `--sound`/`--wav`.
 

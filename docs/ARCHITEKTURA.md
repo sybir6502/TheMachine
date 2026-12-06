@@ -181,7 +181,7 @@ Opcjonalna karta rozszerzeń (`devices::nes`, cecha `nes`) z układem obrazu zgo
 z PPU 2C02, dźwięku zgodnym z APU 2A03, dwoma portami padów NES i zegarem wirtualnym
 NES. Włącza ją bit 1 rejestru `SYSCTL`; wtedy zajmuje `$FE00-$FEFF` (port czasu)
 i `$FF80-$FFBF` (rejestry). Służy grom NES przetłumaczonym na kod 6809 przez
-`maszyna nes translate` – opis, rejestry i wyniki porównań w [NES.md](NES.md). Na PC okno
+`nes2m translate` – opis, rejestry i wyniki porównań w [NES.md](NES.md). Na PC okno
 `--video` pokazuje wtedy obraz NES 256×240, klawiatura działa jak pad, a dźwięk APU trafia
 do `--sound`/`--wav`.
 

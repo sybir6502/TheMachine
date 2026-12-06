@@ -4,7 +4,6 @@
 pub mod audio;
 pub mod aux;
 pub mod disk;
-pub mod nesview;
 pub mod net;
 pub mod nvram;
 pub mod psm;

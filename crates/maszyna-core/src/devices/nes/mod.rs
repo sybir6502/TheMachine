@@ -2,7 +2,7 @@
 //! dwa porty pada NES i zegar czasu wirtualnego procesora NES.
 //!
 //! Karta pozwala uruchamiać na Maszynie gry NES przetłumaczone na kod 6809
-//! (`maszyna nes translate`). Program gry jest w całości kodem 6809; karta
+//! (`nes2m translate`). Program gry jest w całości kodem 6809; karta
 //! zastępuje tylko sprzęt, którego Maszyna nie ma: grafikę z kafelków i duszków
 //! oraz dźwięk NES.
 //!

@@ -2,15 +2,19 @@
 
 *English translation of [NES.md](../NES.md).*
 
-`maszyna nes translate` takes the **binary** of an NES game (an iNES `.nes` file, mapper 0 /
+`nes2m translate` takes the **binary** of an NES game (an iNES `.nes` file, mapper 0 /
 NROM) and produces a **binary** for the Machine: a boot disk with the game's 6502 code
 translated into native 6809 code. No source code of the game is used. The translated game
-runs on the Machine's 6809, and `maszyna nes compare` / `maszyna nes side` prove frame by
+runs on the Machine's 6809, and `nes2m compare` / `nes2m side` prove frame by
 frame that it behaves exactly like the original on an NES.
+
+`nes2m` is a separate tool (`crates/nes2m`). The game runs in the ordinary Machine emulator
+(`maszyna run --video`), because the NES card is part of the Machine's hardware. `nes2m`
+without arguments prints help, and `nes2m GAME.nes` is short for `nes2m translate GAME.nes`.
 
 ![NES and the Machine side by side](../img/nes_side.png)
 
-*`maszyna nes side`: on the left the reference NES (6502 interpreter), on the right the same
+*`nes2m side`: on the left the reference NES (6502 interpreter), on the right the same
 game translated to 6809 and running on the Machine. Same pad, every frame compared.*
 
 ## Games
@@ -35,7 +39,7 @@ repositories listed in the script).
 ```bash
 ./tools/pobierz-gry-nes.sh
 cargo build --release
-./target/release/maszyna nes translate gry-nes/thwaite.nes --name thwaite
+./target/release/nes2m translate gry-nes/thwaite.nes --name thwaite
 ./target/release/maszyna run --disk thwaite --video --sound
 ```
 
@@ -49,8 +53,8 @@ that needs more simply runs slower (the result is the same, frame for frame).
 Comparing with an NES:
 
 ```bash
-./target/release/maszyna nes compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00,400:08,410:00
-./target/release/maszyna nes side gry-nes/thwaite.nes
+./target/release/nes2m compare gry-nes/thwaite.nes --frames 3000 --input 200:08,210:00,300:08,310:00,400:08,410:00
+./target/release/nes2m side gry-nes/thwaite.nes
 ```
 
 `compare` runs both machines with the same button script and checks:
@@ -220,8 +224,8 @@ mirroring and starts the game from the 6502 RESET vector.
 
 | command | what it does |
 |---|---|
-| `maszyna nes compare` | runs both and compares frames, NMI states and register accesses |
-| `maszyna nes side` | live window with both pictures and a running comparison (`--frames`, `--png`) |
+| `nes2m compare` | runs both and compares frames, NMI states and register accesses |
+| `nes2m side` | live window with both pictures and a running comparison (`--frames`, `--png`) |
 | `cargo run -p maszyna-nes --example lockstep -- game.nes N` | at every entry into a translated block compares the whole 6502 state (registers, flags, RAM, cycle) with the reference – points at the first wrong block |
 | `cargo run -p maszyna-nes --example profile -- game.nes N` | where the 6809 cycles go (library routines, blocks) |
 | `tools/nes-crosscheck` | the reference emulator against TetaNES |

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Pobiera gry NES na wolnych licencjach, na których sprawdzany jest tłumacz
-# (maszyna nes translate/compare). Pliki trafiają do katalogu gry-nes/.
+# (nes2m translate/compare). Pliki trafiają do katalogu gry-nes/.
 #
 #   Thwaite              – Damian Yerrick, GPL-3.0     https://github.com/pinobatch/thwaite-nes
 #   Concentration Room   – Damian Yerrick, GPL-3.0     https://github.com/pinobatch/croom-nes

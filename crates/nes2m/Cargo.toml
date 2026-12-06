@@ -1,0 +1,12 @@
+[package]
+name = "nes2m"
+description = "nes2m: tlumaczenie gier NES (6502, mapper 0) na dyski startowe Maszyny 6809, porownanie z wzorcowym emulatorem NES"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+maszyna-core = { path = "../maszyna-core", features = ["nes"] }
+maszyna-host = { path = "../maszyna-host" }
+maszyna-nes = { path = "../maszyna-nes" }
+minifb = { version = "0.27", default-features = false, features = ["x11"] }

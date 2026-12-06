@@ -328,7 +328,6 @@ dependencies = [
  "crossterm",
  "maszyna-asm",
  "maszyna-core",
- "maszyna-nes",
  "maszyna-pascal",
  "minifb",
  "png",
@@ -407,6 +406,16 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nes2m"
+version = "0.1.0"
+dependencies = [
+ "maszyna-core",
+ "maszyna-host",
+ "maszyna-nes",
+ "minifb",
 ]
 
 [[package]]
