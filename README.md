@@ -243,6 +243,12 @@ the Machine runs on the board with a USB or UART serial terminal, BASIC and a di
 in flash (create disks and save programs, kept after power-off). Built-in disks also hold
 the PS/M system with its programs and the BAZA database (`B PSM`, `B BAZA` in the monitor).
 
+### ESP32 (FabGL VGA32)
+
+The [`esp32/`](esp32/README.md) directory has experimental firmware for the FabGL / TTGO VGA32
+board: the Machine with a VGA screen (80×25 terminal and Machine graphics), a PS/2 keyboard,
+sound through the board's DAC and the same disk library in flash as on the Pico.
+
 ### Quick start (Ubuntu)
 
 ```bash
@@ -627,6 +633,12 @@ Maszyna działa na płytce, terminalem jest port szeregowy USB lub UART, a we fl
 i biblioteka dysków (tworzenie dysków i zapis programów, trwały po wyłączeniu zasilania).
 Wbudowane dyski zawierają też system PS/M z programami i bazę danych BAZA (`B PSM`, `B BAZA`
 w monitorze).
+
+### ESP32 (FabGL VGA32)
+
+W katalogu [`esp32/`](esp32/README.md) jest eksperymentalny firmware dla płytki FabGL / TTGO
+VGA32: Maszyna z obrazem VGA (terminal 80×25 i grafika Maszyny), klawiaturą PS/2, dźwiękiem
+przez DAC płytki i tą samą biblioteką dysków we flashu co na Pico.
 
 ### Szybki start (Ubuntu)
 

@@ -1,0 +1,11 @@
+# Kompilacja dla ESP32: `cargo +esp build --release --target xtensa-esp32-none-elf
+# -Zbuild-std=core` (patrz ../build.sh). Bez domyślnego celu, żeby `cargo test`
+# działał na PC.
+
+[target.xtensa-esp32-none-elf]
+# obejście błędu pamięci podręcznej PSRAM w ESP32 (jak -mfix-esp32-psram-cache-issue
+# w GCC; firmware z włączonym PSRAM też jest tak kompilowany)
+rustflags = [
+  "-C", "llvm-args=-mfix-esp32-psram-cache-issue",
+  "-C", "llvm-args=-mfix-esp32-psram-cache-strategy=memw",
+]
