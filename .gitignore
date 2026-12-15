@@ -36,3 +36,9 @@ rustc-ice-*.txt
 # Gry NES (pobierane skryptem tools/pobierz-gry-nes.sh; mają własne licencje)
 *.nes
 /gry-nes/
+
+# Gry i obrazy Atari (objęte prawami autorskimi, nie commitujemy)
+*.rom
+*.car
+*.atr
+*.xex
